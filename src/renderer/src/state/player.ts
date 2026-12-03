@@ -6,7 +6,7 @@ import type { AppEvent, NowPlayingMeta, Track } from '../../../shared/types'
 import { errText, yt } from '../lib/api'
 import { artistNames, debounce, shuffled, thumb, uid } from '../lib/util'
 import { recordPlay, remember } from './meta'
-import { setSpectrum } from '../lib/spectrum'
+import { setSpectrum, setWaveform } from '../lib/spectrum'
 import { toast, useUI } from './ui'
 
 export interface QueueItem {
@@ -414,6 +414,7 @@ export function handlePlayerEvent(event: AppEvent): void {
     }
     case 'audio':
       setSpectrum(event.bins)
+      setWaveform(event.wave ?? null)
       return
     case 'web':
       useUI.setState({ webVisible: event.visible })

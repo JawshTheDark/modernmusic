@@ -1,7 +1,8 @@
-import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray, type IpcMainInvokeEvent } from 'electron'
 import { promises as fs } from 'fs'
 import { join } from 'path'
 import { randomInt } from 'crypto'
+import { spawn, type ChildProcess } from 'child_process'
 import { PlayerHost, chromeUserAgent } from './player'
 import { createYt } from './yt'
 import { LinkServer } from './link'
@@ -26,6 +27,7 @@ let player: PlayerHost | null = null
 let yt: YtApi | null = null
 let link: LinkServer | null = null
 let tray: Tray | null = null
+let vizProc: ChildProcess | null = null
 
 const EVENT_TYPES = new Set(['state', 'tick', 'ended', 'error', 'media', 'audio'])
 
@@ -81,6 +83,53 @@ function setupTrayAndShortcuts(): void {
   globalShortcut.register('MediaPreviousTrack', () => media('prev'))
 }
 
+/** Path to the native per-app audio-capture helper. */
+function vizExe(): string {
+  return app.isPackaged ? join(process.resourcesPath, 'visualizer_tap.exe') : join(app.getAppPath(), 'native', 'visualizer_tap.exe')
+}
+
+/** Start the helper capturing this app's own audio (process-tree loopback) and forward the
+ *  spectrum + waveform it prints to the renderer. */
+function startViz(): void {
+  if (vizProc || process.platform !== 'win32') return
+  try {
+    const proc = spawn(vizExe(), [String(process.pid)], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+    vizProc = proc
+    let buf = ''
+    proc.stdout?.on('data', (chunk: Buffer) => {
+      buf += chunk.toString('utf8')
+      let nl: number
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl)
+        buf = buf.slice(nl + 1)
+        const semi = line.indexOf(';')
+        if (semi < 0) continue
+        const bins = line.slice(0, semi).split(',').map(Number)
+        const wave = line.slice(semi + 1).split(',').map(Number)
+        send({ type: 'audio', bins, wave })
+      }
+    })
+    const clear = (): void => {
+      if (vizProc === proc) vizProc = null
+    }
+    proc.on('exit', clear)
+    proc.on('error', clear)
+  } catch {
+    vizProc = null
+  }
+}
+
+function stopViz(): void {
+  if (vizProc) {
+    try {
+      vizProc.kill()
+    } catch {
+      /* already gone */
+    }
+    vizProc = null
+  }
+}
+
 /** A stable 6-digit pairing code, kept across launches so a configured extension keeps working. */
 async function pairingCode(): Promise<string> {
   const saved = (await readStore('link')) as { code?: unknown } | null
@@ -112,6 +161,7 @@ function createWindow(): void {
   win.once('ready-to-show', () => win?.show())
   win.on('closed', () => {
     link?.stop()
+    stopViz()
     win = null
     player = null
     yt = null
@@ -122,16 +172,6 @@ function createWindow(): void {
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (event) => event.preventDefault())
-
-  // Let the app capture the system audio output (for the visualizer): grant getDisplayMedia
-  // with loopback audio. The renderer keeps only the audio track and reads it with an
-  // AnalyserNode, so this is read-only and works regardless of how YouTube protects its stream.
-  win.webContents.session.setDisplayMediaRequestHandler((_request, callback) => {
-    desktopCapturer
-      .getSources({ types: ['screen'] })
-      .then((sources) => callback(sources[0] ? { video: sources[0], audio: 'loopback' } : {}))
-      .catch(() => callback({}))
-  })
 
   player = new PlayerHost(win, send, { muted: MUTED })
   const host = player
@@ -257,6 +297,12 @@ function registerIpc(): void {
       return JSON.parse(await fs.readFile(res.filePaths[0], 'utf8'))
     }
     throw new Error('Unknown backup command: ' + command)
+  })
+
+  ipcMain.handle('viz', (event, command: string) => {
+    fromApp(event)
+    if (command === 'start') startViz()
+    else stopViz()
   })
 
   ipcMain.handle('store:read', (event, name: string) => {

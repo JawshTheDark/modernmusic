@@ -19,6 +19,8 @@ extraResources:
     to: extension
   - from: build/icon.png
     to: icon.png
+  - from: native/visualizer_tap.exe
+    to: visualizer_tap.exe
 
 win:
   target:

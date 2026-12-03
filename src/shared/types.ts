@@ -156,7 +156,7 @@ export type AppEvent =
   | { type: 'ended'; videoId?: string }
   | { type: 'error'; code: number; videoId?: string }
   | { type: 'media'; action: 'next' | 'prev' | 'playpause' }
-  | { type: 'audio'; bins: number[] | null }
+  | { type: 'audio'; bins: number[] | null; wave?: number[] | null }
   | { type: 'web'; visible: boolean }
   | { type: 'linked' }
 
@@ -198,6 +198,7 @@ export interface Bridge {
   player(command: string, ...args: unknown[]): Promise<unknown>
   auth(command: string, ...args: unknown[]): Promise<unknown>
   link(command: string, ...args: unknown[]): Promise<unknown>
+  viz(command: 'start' | 'stop'): Promise<void>
   backup(command: 'export' | 'import', data?: unknown): Promise<unknown>
   readStore(name: StoreName): Promise<unknown>
   writeStore(name: StoreName, data: unknown): Promise<void>
