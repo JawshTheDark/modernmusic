@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        width: 300px;
+        margin: 0;
+        padding: 16px;
+        font: 13px/1.45 'Segoe UI', system-ui, sans-serif;
+        background: #15151c;
+        color: #f2f2f6;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 650;
+        margin-bottom: 4px;
+      }
+      .logo {
+        width: 16px;
+        height: 16px;
+        border-radius: 5px;
+        background: linear-gradient(135deg, #ff4d6d, #ff8a4c);
+      }
+      p {
+        margin: 6px 0 12px;
+        color: #a4a4b3;
+      }
+      label {
+        display: block;
+        font-size: 11px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #70707f;
+        margin-bottom: 6px;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+        height: 38px;
+        padding: 0 12px;
+        font-size: 20px;
+        letter-spacing: 0.3em;
+        text-align: center;
+        border-radius: 9px;
+        border: 1px solid #ffffff22;
+        background: #ffffff10;
+        color: #fff;
+        outline: none;
+      }
+      input:focus {
+        border-color: #ff4d6d;
+      }
+      button {
+        height: 38px;
+        padding: 0 14px;
+        border: 0;
+        border-radius: 9px;
+        font: inherit;
+        font-weight: 650;
+        color: #fff;
+        background: linear-gradient(135deg, #ff4d6d, #ff8a4c);
+        cursor: pointer;
+      }
+      button.ghost {
+        background: #ffffff14;
+      }
+      .status {
+        margin-top: 14px;
+        padding: 10px 12px;
+        border-radius: 9px;
+        background: #ffffff0c;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #70707f;
+        flex: none;
+      }
+      .dot.ok {
+        background: #5ad1a0;
+      }
+      .dot.warn {
+        background: #ffd166;
+      }
+      .dot.err {
+        background: #ff6b6b;
+      }
+      .status-text {
+        min-width: 0;
+      }
+      .status-sub {
+        color: #70707f;
+        font-size: 11px;
+      }
+      .foot {
+        margin-top: 12px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+      a {
+        color: #ff8a9b;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="brand"><span class="logo"></span> Modern Music Link</div>
+    <p>Enter the pairing code shown in the Modern Music app.</p>
+    <label for="code">Pairing code</label>
+    <div class="row">
+      <input id="code" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="off" />
+      <button id="save">Connect</button>
+    </div>
+    <div class="status" id="status">
+      <span class="dot" id="dot"></span>
+      <div class="status-text">
+        <div id="statusText">Not connected yet</div>
+        <div class="status-sub" id="statusSub"></div>
+      </div>
+    </div>
+    <div class="foot">
+      <a id="open">Open YouTube Music</a>
+      <button class="ghost" id="sync">Sync now</button>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>

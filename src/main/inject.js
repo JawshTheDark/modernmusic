@@ -1,0 +1,227 @@
+// Runs inside the hidden YouTube Music page (main world). It is the only code that touches
+// YouTube's own player: it loads tracks on request, reports playback state back to the app,
+// and performs signed-in API requests with the page's own session.
+//
+// Nothing here blocks, skips or alters ads. The app expects a Premium account, where
+// YouTube serves none; on any other account they simply play.
+(() => {
+  if (window.__mym) return true
+
+  const bridge = window.__mymBridge
+  const emit = (type, data) => {
+    try {
+      bridge.emit(type, data || {})
+    } catch (e) {
+      /* bridge gone during navigation */
+    }
+  }
+
+  const getPlayer = () => {
+    const p = document.getElementById('movie_player')
+    return p && typeof p.loadVideoById === 'function' ? p : null
+  }
+  const isAd = (p) => p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting')
+  const videoIdOf = (p) => {
+    try {
+      return (p.getVideoData() || {}).video_id
+    } catch (e) {
+      return undefined
+    }
+  }
+
+  let hooked = null
+  let current = null // video id the app asked for
+  let loadSeq = 0
+  let endedFor = -1
+  let meta = null
+  let wantPlay = false
+  let lastTime = -1
+  let lastAd = false
+  let lastProgress = Date.now()
+  let retries = 0
+
+  function applyMediaSession() {
+    try {
+      const ms = navigator.mediaSession
+      if (!ms) return
+      if (meta) {
+        ms.metadata = new MediaMetadata({
+          title: meta.title || '',
+          artist: meta.artist || '',
+          album: meta.album || '',
+          artwork: meta.artwork ? [{ src: meta.artwork, sizes: '512x512' }] : []
+        })
+      }
+      ms.setActionHandler('nexttrack', () => emit('media', { action: 'next' }))
+      ms.setActionHandler('previoustrack', () => emit('media', { action: 'prev' }))
+      ms.setActionHandler('play', () => api.play())
+      ms.setActionHandler('pause', () => api.pause())
+    } catch (e) {
+      /* media session unavailable */
+    }
+  }
+
+  function onState(state) {
+    const p = getPlayer()
+    if (!p) return
+    const videoId = videoIdOf(p)
+    emit('state', { state, videoId, time: p.getCurrentTime() || 0, duration: p.getDuration() || 0 })
+    if (state === 1) {
+      retries = 0
+      applyMediaSession()
+    }
+    if (state === 0 && current && videoId === current && !isAd(p) && endedFor !== loadSeq) {
+      endedFor = loadSeq
+      wantPlay = false
+      emit('ended', { videoId })
+    }
+  }
+
+  function hook() {
+    const p = getPlayer()
+    if (!p) return false
+    if (hooked !== p) {
+      hooked = p
+      p.addEventListener('onStateChange', onState)
+      p.addEventListener('onError', (code) => emit('error', { code: Number(code) || 0, videoId: current }))
+    }
+    return true
+  }
+
+  setInterval(() => {
+    if (!hook()) return
+    const p = hooked
+    const state = p.getPlayerState()
+    const time = p.getCurrentTime() || 0
+    const ad = isAd(p)
+    if (current && (state === 1 || state === 3 || time !== lastTime || ad !== lastAd)) {
+      emit('tick', {
+        state,
+        time,
+        duration: p.getDuration() || 0,
+        loaded: p.getVideoLoadedFraction() || 0,
+        ad,
+        videoId: videoIdOf(p)
+      })
+    }
+    // Nudge playback that loaded but never started on its own. After a reload (e.g. right
+    // after the session is linked) loadVideoById often leaves the track cued/unstarted rather
+    // than playing; a direct playVideo() starts it. state 5 = cued, -1 = unstarted.
+    if (wantPlay && current && !ad && (state === 5 || state === -1)) {
+      try {
+        p.playVideo()
+      } catch (e) {
+        /* player not ready yet */
+      }
+    }
+    // Watchdog: a load that never starts, or buffering that never ends, gets retried twice.
+    const stalled = wantPlay && !ad && time === lastTime && (state === 3 || state === -1 || state === 5)
+    if (!stalled) {
+      lastProgress = Date.now()
+    } else if (Date.now() - lastProgress > 12000 && retries < 2 && current) {
+      retries++
+      lastProgress = Date.now()
+      p.loadVideoById(current, time > 2 ? time : 0)
+    }
+    lastTime = time
+    lastAd = ad
+  }, 250)
+
+  const cookie = (name) => {
+    const match = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/[-.]/g, '\\$&') + '=([^;]*)'))
+    return match ? match[1] : null
+  }
+  const sha1 = async (input) => {
+    const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(input))
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+  }
+
+  const api = {
+    info() {
+      const cfg = window.ytcfg
+      return { hasPlayer: !!getPlayer(), loggedIn: !!(cfg && cfg.get && cfg.get('LOGGED_IN')) }
+    },
+    load(videoId, start, autoplay, nowPlaying) {
+      const p = getPlayer()
+      if (!p) return false
+      current = videoId
+      loadSeq++
+      meta = nowPlaying || null
+      wantPlay = !!autoplay
+      retries = 0
+      lastProgress = Date.now()
+      if (autoplay) p.loadVideoById(videoId, start || 0)
+      else p.cueVideoById(videoId, start || 0)
+      return true
+    },
+    play() {
+      const p = getPlayer()
+      if (!p) return
+      wantPlay = true
+      lastProgress = Date.now()
+      p.playVideo()
+    },
+    pause() {
+      const p = getPlayer()
+      if (!p) return
+      wantPlay = false
+      p.pauseVideo()
+    },
+    seek(seconds) {
+      const p = getPlayer()
+      if (!p) return
+      lastProgress = Date.now()
+      p.seekTo(seconds, true)
+    },
+    volume(value) {
+      const p = getPlayer()
+      if (!p) return
+      p.setVolume(value)
+      if (value > 0 && p.isMuted()) p.unMute()
+    },
+    mute(muted) {
+      const p = getPlayer()
+      if (!p) return
+      if (muted) p.mute()
+      else p.unMute()
+    },
+    stop() {
+      const p = getPlayer()
+      current = null
+      wantPlay = false
+      if (p) p.stopVideo()
+    },
+    async request(endpoint, body, query) {
+      const cfg = window.ytcfg
+      const context = JSON.parse(JSON.stringify(cfg.get('INNERTUBE_CONTEXT')))
+      const headers = {
+        'Content-Type': 'application/json',
+        'X-Youtube-Client-Name': String(cfg.get('INNERTUBE_CONTEXT_CLIENT_NAME')),
+        'X-Youtube-Client-Version': String(cfg.get('INNERTUBE_CLIENT_VERSION')),
+        'X-Origin': location.origin
+      }
+      if (context.client && context.client.visitorData) headers['X-Goog-Visitor-Id'] = context.client.visitorData
+      const sapisid = cookie('SAPISID') || cookie('__Secure-3PAPISID')
+      if (sapisid) {
+        const ts = Math.floor(Date.now() / 1000)
+        headers['Authorization'] = 'SAPISIDHASH ' + ts + '_' + (await sha1(ts + ' ' + sapisid + ' ' + location.origin))
+        const index = cfg.get('SESSION_INDEX')
+        headers['X-Goog-AuthUser'] = String(index === undefined || index === null ? 0 : index)
+        const pageId = cfg.get('DELEGATED_SESSION_ID')
+        if (pageId) headers['X-Goog-PageId'] = String(pageId)
+      }
+      const qs = new URLSearchParams(Object.assign({ prettyPrint: 'false' }, query || {}))
+      const res = await fetch('/youtubei/v1/' + endpoint + '?' + qs.toString(), {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify(Object.assign({ context }, body || {}))
+      })
+      return res.text()
+    }
+  }
+
+  window.__mym = api
+  hook()
+  return true
+})()

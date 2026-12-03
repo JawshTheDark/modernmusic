@@ -1,0 +1,24 @@
+// Preload for the app's own interface.
+
+import { contextBridge, ipcRenderer } from 'electron'
+import type { AppEvent, Bridge } from '../shared/types'
+
+const bridge: Bridge = {
+  yt: (method, ...args) => ipcRenderer.invoke('yt', method, args),
+  player: (command, ...args) => ipcRenderer.invoke('player', command, args),
+  auth: (command, ...args) => ipcRenderer.invoke('auth', command, args),
+  link: (command, ...args) => ipcRenderer.invoke('link', command, args),
+  readStore: (name) => ipcRenderer.invoke('store:read', name),
+  writeStore: (name, data) => ipcRenderer.invoke('store:write', name, data),
+  info: () => ipcRenderer.invoke('app:info'),
+  openExternal: (url) => ipcRenderer.invoke('app:open', url),
+  onEvent: (listener) => {
+    const handler = (_event: unknown, payload: AppEvent): void => listener(payload)
+    ipcRenderer.on('event', handler)
+    return () => {
+      ipcRenderer.removeListener('event', handler)
+    }
+  }
+}
+
+contextBridge.exposeInMainWorld('api', bridge)

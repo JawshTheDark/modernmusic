@@ -1,0 +1,437 @@
+// The queue belongs to this app, not to the YouTube Music page. The page's player is told
+// which single video to load; when it reports the end, the next queue entry is loaded.
+
+import { create } from 'zustand'
+import type { AppEvent, NowPlayingMeta, Track } from '../../../shared/types'
+import { errText, yt } from '../lib/api'
+import { artistNames, debounce, shuffled, thumb, uid } from '../lib/util'
+import { recordPlay, remember } from './meta'
+import { toast, useUI } from './ui'
+
+export interface QueueItem {
+  uid: string
+  track: Track
+  /** insertion order, used to undo shuffle */
+  order: number
+  /** added automatically by radio/autoplay */
+  auto?: boolean
+}
+
+export type Status = 'idle' | 'loading' | 'playing' | 'paused' | 'buffering'
+export type Repeat = 'off' | 'all' | 'one'
+
+interface PlayerState {
+  queue: QueueItem[]
+  index: number
+  status: Status
+  time: number
+  duration: number
+  loaded: number
+  volume: number
+  muted: boolean
+  shuffle: boolean
+  repeat: Repeat
+  autoplay: boolean
+  ad: boolean
+  engineReady: boolean
+}
+
+export const usePlayer = create<PlayerState>(() => ({
+  queue: [],
+  index: -1,
+  status: 'idle',
+  time: 0,
+  duration: 0,
+  loaded: 0,
+  volume: 80,
+  muted: false,
+  shuffle: false,
+  repeat: 'off',
+  autoplay: true,
+  ad: false,
+  engineReady: false
+}))
+const set = usePlayer.setState
+const get = usePlayer.getState
+
+let orderCounter = 0
+let countedFor: string | null = null
+let errorStreak = 0
+let extending = false
+
+const engine = (command: string, ...args: unknown[]): void => {
+  window.api.player(command, ...args).catch((err) => toast(errText(err), { kind: 'error' }))
+}
+
+const toItems = (tracks: Track[], auto = false): QueueItem[] =>
+  tracks.map((track) => ({ uid: uid(), track, order: orderCounter++, ...(auto ? { auto: true } : {}) }))
+
+const playable = (tracks: Track[]): Track[] => tracks.filter((t) => !t.unavailable)
+
+const metaOf = (t: Track): NowPlayingMeta => ({
+  title: t.title,
+  artist: artistNames(t),
+  album: t.album?.name,
+  artwork: thumb(t.thumb, 256)
+})
+
+export const currentItem = (s: PlayerState = get()): QueueItem | undefined => s.queue[s.index]
+
+function start(index: number, options: { autoplay?: boolean; at?: number } = {}): void {
+  const item = get().queue[index]
+  if (!item) return
+  const autoplay = options.autoplay !== false
+  const at = options.at ?? 0
+  countedFor = null
+  set({ index, status: autoplay ? 'loading' : 'paused', time: at, duration: item.track.duration ?? 0, loaded: 0, ad: false })
+  remember([item.track])
+  engine('load', item.track.videoId, at, autoplay, metaOf(item.track))
+}
+
+// ---------- building the queue ----------
+
+export function playTracks(tracks: Track[], startIndex = 0, options: { shuffle?: boolean } = {}): void {
+  const list = playable(tracks)
+  if (list.length === 0) {
+    toast('Nothing playable here', { kind: 'error' })
+    return
+  }
+  const wanted = tracks[startIndex]
+  let first = Math.max(0, list.indexOf(wanted))
+  const shuffle = options.shuffle ?? get().shuffle
+  let items = toItems(list)
+  if (shuffle) {
+    if (options.shuffle) first = Math.floor(Math.random() * items.length)
+    const head = items[first]
+    items = [head, ...shuffled(items.filter((i) => i !== head))]
+    first = 0
+  }
+  errorStreak = 0
+  set({ queue: items, shuffle })
+  start(first)
+}
+
+export function playNext(tracks: Track[]): void {
+  const list = playable(tracks)
+  if (list.length === 0) return
+  const s = get()
+  if (s.queue.length === 0) return playTracks(list)
+  const queue = s.queue.slice()
+  queue.splice(s.index + 1, 0, ...toItems(list))
+  set({ queue })
+  toast(list.length === 1 ? `“${list[0].title}” plays next` : `${list.length} songs play next`)
+}
+
+export function addToQueue(tracks: Track[]): void {
+  const list = playable(tracks)
+  if (list.length === 0) return
+  const s = get()
+  if (s.queue.length === 0) return playTracks(list)
+  set({ queue: [...s.queue, ...toItems(list)] })
+  toast(list.length === 1 ? `Added “${list[0].title}” to the queue` : `Added ${list.length} songs to the queue`)
+}
+
+/** Insert at a queue position (used by drag and drop). */
+export function insertAt(tracks: Track[], position: number): void {
+  const list = playable(tracks)
+  if (list.length === 0) return
+  const s = get()
+  if (s.queue.length === 0) return playTracks(list)
+  const at = Math.max(0, Math.min(position, s.queue.length))
+  const queue = s.queue.slice()
+  queue.splice(at, 0, ...toItems(list))
+  set({ queue, index: at <= s.index ? s.index + list.length : s.index })
+}
+
+export async function startRadio(track: Track): Promise<void> {
+  playTracks([track])
+  try {
+    const more = await yt.radio(track.videoId)
+    const s = get()
+    if (currentItem(s)?.track.videoId !== track.videoId) return
+    const have = new Set(s.queue.map((i) => i.track.videoId))
+    set({ queue: [...s.queue, ...toItems(more.filter((t) => !have.has(t.videoId)), true)] })
+  } catch (err) {
+    toast('Could not build a radio: ' + errText(err), { kind: 'error' })
+  }
+}
+
+async function extendWithRadio(): Promise<boolean> {
+  if (extending) return false
+  const seed = currentItem()?.track
+  if (!seed) return false
+  extending = true
+  try {
+    const more = await yt.radio(seed.videoId)
+    const s = get()
+    const have = new Set(s.queue.map((i) => i.track.videoId))
+    const fresh = more.filter((t) => !have.has(t.videoId)).slice(0, 25)
+    if (fresh.length === 0) return false
+    set({ queue: [...s.queue, ...toItems(fresh, true)] })
+    return true
+  } catch {
+    return false
+  } finally {
+    extending = false
+  }
+}
+
+// ---------- transport ----------
+
+export function next(auto = false): void {
+  const s = get()
+  if (s.queue.length === 0) return
+  if (s.index < s.queue.length - 1) return start(s.index + 1)
+  if (s.repeat === 'all') return start(0)
+  if (s.autoplay) {
+    void extendWithRadio().then((extended) => {
+      const now = get()
+      if (extended && now.index === s.index) start(now.index + 1)
+      else if (!extended && auto) set({ status: 'paused' })
+    })
+    return
+  }
+  if (auto) set({ status: 'paused', time: s.duration })
+}
+
+export function prev(): void {
+  const s = get()
+  if (s.queue.length === 0) return
+  if (s.time > 4 || s.index === 0) return seek(0)
+  start(s.index - 1)
+}
+
+export function toggle(): void {
+  const s = get()
+  if (!currentItem(s)) return
+  if (s.status === 'playing' || s.status === 'buffering' || s.status === 'loading') {
+    set({ status: 'paused' })
+    engine('pause')
+  } else if (s.duration > 0 && s.time >= s.duration - 0.5) {
+    start(s.index)
+  } else {
+    set({ status: 'loading' })
+    engine('play')
+  }
+}
+
+export function seek(seconds: number): void {
+  const s = get()
+  if (!currentItem(s)) return
+  const t = Math.max(0, Math.min(seconds, s.duration > 0 ? s.duration - 0.25 : seconds))
+  set({ time: t })
+  engine('seek', t)
+}
+
+export function setVolume(volume: number): void {
+  const v = Math.max(0, Math.min(100, Math.round(volume)))
+  set({ volume: v, muted: v === 0 ? get().muted : false })
+  engine('volume', v)
+}
+
+export function toggleMute(): void {
+  const muted = !get().muted
+  set({ muted })
+  engine('mute', muted)
+}
+
+export function jumpTo(itemUid: string): void {
+  const i = get().queue.findIndex((q) => q.uid === itemUid)
+  if (i >= 0) start(i)
+}
+
+export function removeFromQueue(uids: string[]): void {
+  const s = get()
+  const gone = new Set(uids)
+  const current = currentItem(s)
+  const queue = s.queue.filter((q) => !gone.has(q.uid))
+  if (current && !gone.has(current.uid)) {
+    set({ queue, index: queue.indexOf(current) })
+    return
+  }
+  // The playing entry was removed: carry on with whatever now sits in its place.
+  const before = s.queue.slice(0, s.index).filter((q) => !gone.has(q.uid)).length
+  const index = Math.min(before, queue.length - 1)
+  set({ queue, index })
+  if (index < 0) {
+    engine('stop')
+    set({ status: 'idle', time: 0, duration: 0 })
+  } else {
+    start(index, { autoplay: s.status !== 'paused' && s.status !== 'idle' })
+  }
+}
+
+export function moveInQueue(uids: string[], beforeUid: string | null): void {
+  const s = get()
+  const moving = new Set(uids)
+  const current = currentItem(s)
+  const moved = s.queue.filter((q) => moving.has(q.uid))
+  const rest = s.queue.filter((q) => !moving.has(q.uid))
+  const at = beforeUid ? rest.findIndex((q) => q.uid === beforeUid) : -1
+  const queue = at < 0 ? [...rest, ...moved] : [...rest.slice(0, at), ...moved, ...rest.slice(at)]
+  set({ queue, index: current ? queue.indexOf(current) : s.index })
+}
+
+/** Drops everything after the song that is playing. */
+export function clearUpcoming(): void {
+  const s = get()
+  set({ queue: s.queue.slice(0, s.index + 1) })
+}
+
+export function toggleShuffle(): void {
+  const s = get()
+  const head = s.queue.slice(0, s.index + 1)
+  const tail = s.queue.slice(s.index + 1)
+  if (!s.shuffle) set({ shuffle: true, queue: [...head, ...shuffled(tail)] })
+  else set({ shuffle: false, queue: [...head, ...tail.slice().sort((a, b) => a.order - b.order)] })
+}
+
+export function cycleRepeat(): void {
+  const order: Repeat[] = ['off', 'all', 'one']
+  set({ repeat: order[(order.indexOf(get().repeat) + 1) % order.length] })
+}
+
+export const toggleAutoplay = (): void => set({ autoplay: !get().autoplay })
+
+// ---------- events from the YouTube player ----------
+
+const ERRORS: Record<number, string> = {
+  2: 'YouTube rejected this video',
+  5: 'This track cannot be played right now',
+  100: 'This track was removed or is private',
+  101: 'The owner does not allow playback here',
+  150: 'The owner does not allow playback here'
+}
+
+export function handlePlayerEvent(event: AppEvent): void {
+  const s = get()
+  const item = currentItem(s)
+  switch (event.type) {
+    case 'page': {
+      set({ engineReady: event.ready })
+      if (!event.ready) return
+      engine('volume', s.volume)
+      if (s.muted) engine('mute', true)
+      // A fresh page has no idea what was playing; put the current song back where it was.
+      if (item) start(s.index, { autoplay: s.status === 'playing' || s.status === 'buffering' || s.status === 'loading', at: s.time })
+      return
+    }
+    case 'state': {
+      if (!item || event.videoId !== item.track.videoId) return
+      if (event.state === 1) {
+        errorStreak = 0
+        set({ status: 'playing', duration: event.duration || s.duration })
+      } else if (event.state === 2) set({ status: 'paused' })
+      else if (event.state === 3 && s.status !== 'paused') set({ status: s.status === 'loading' ? 'loading' : 'buffering' })
+      return
+    }
+    case 'tick': {
+      if (!item || event.videoId !== item.track.videoId) return
+      const patch: Partial<PlayerState> = { time: event.time, loaded: event.loaded, ad: event.ad }
+      if (event.duration > 0) patch.duration = event.duration
+      set(patch)
+      if (event.ad) return
+      if (item.track.duration === undefined && event.duration > 0) {
+        const track = { ...item.track, duration: Math.round(event.duration) }
+        set({ queue: get().queue.map((q) => (q.uid === item.uid ? { ...q, track } : q)) })
+        remember([track])
+      }
+      // Count a listen once half the song (or 30 seconds) has gone by.
+      if (countedFor !== item.uid && event.duration > 0 && event.time >= Math.min(30, event.duration / 2)) {
+        countedFor = item.uid
+        recordPlay(item.track)
+      }
+      return
+    }
+    case 'ended': {
+      if (!item || event.videoId !== item.track.videoId) return
+      if (s.repeat === 'one') start(s.index)
+      else next(true)
+      return
+    }
+    case 'error': {
+      if (!item) return
+      toast(`Can’t play “${item.track.title}”: ${ERRORS[event.code] ?? 'playback error'}`, { kind: 'error' })
+      errorStreak++
+      if (errorStreak < 4 && s.index < s.queue.length - 1) start(s.index + 1)
+      else set({ status: 'paused' })
+      return
+    }
+    case 'media': {
+      if (event.action === 'next') next()
+      else prev()
+      return
+    }
+    case 'web':
+      useUI.setState({ webVisible: event.visible })
+      return
+  }
+}
+
+// ---------- remembering the session ----------
+
+interface Saved {
+  queue: Track[]
+  index: number
+  time: number
+  volume: number
+  muted: boolean
+  shuffle: boolean
+  repeat: Repeat
+  autoplay: boolean
+  queueOpen: boolean
+}
+
+const snapshot = (): Saved => {
+  const s = get()
+  return {
+    queue: s.queue.slice(0, 2000).map((q) => q.track),
+    index: s.index,
+    time: s.time,
+    volume: s.volume,
+    muted: s.muted,
+    shuffle: s.shuffle,
+    repeat: s.repeat,
+    autoplay: s.autoplay,
+    queueOpen: useUI.getState().queueOpen
+  }
+}
+
+export async function hydratePlayer(): Promise<void> {
+  const saved = (await window.api.readStore('session')) as Partial<Saved> | null
+  if (saved && typeof saved === 'object') {
+    const queue = toItems(Array.isArray(saved.queue) ? saved.queue : [])
+    const index = queue.length ? Math.max(0, Math.min(saved.index ?? 0, queue.length - 1)) : -1
+    set({
+      queue,
+      index,
+      time: index >= 0 ? (saved.time ?? 0) : 0,
+      duration: index >= 0 ? (queue[index].track.duration ?? 0) : 0,
+      status: index >= 0 ? 'paused' : 'idle',
+      volume: saved.volume ?? 80,
+      muted: saved.muted ?? false,
+      shuffle: saved.shuffle ?? false,
+      repeat: saved.repeat ?? 'off',
+      autoplay: saved.autoplay ?? true
+    })
+    if (typeof saved.queueOpen === 'boolean') useUI.setState({ queueOpen: saved.queueOpen })
+  }
+  const save = (): void => void window.api.writeStore('session', snapshot())
+  const saveSoon = debounce(save, 800)
+  usePlayer.subscribe((now, before) => {
+    if (
+      now.queue !== before.queue ||
+      now.index !== before.index ||
+      now.volume !== before.volume ||
+      now.muted !== before.muted ||
+      now.shuffle !== before.shuffle ||
+      now.repeat !== before.repeat ||
+      now.autoplay !== before.autoplay ||
+      now.status !== before.status
+    )
+      saveSoon()
+  })
+  useUI.subscribe((now, before) => now.queueOpen !== before.queueOpen && saveSoon())
+  // Playback position changes four times a second; saving it every few seconds is plenty.
+  setInterval(() => get().status === 'playing' && save(), 5000)
+}

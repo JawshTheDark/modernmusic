@@ -1,0 +1,327 @@
+// The bottom player bar and the queue panel.
+
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  Heart,
+  Infinity as InfinityIcon,
+  ListMusic,
+  ListPlus,
+  LoaderCircle,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Trash2,
+  Volume1,
+  Volume2,
+  VolumeX,
+  X
+} from 'lucide-react'
+import { trackMenu } from '../lib/actions'
+import { endDrag, getDrag, startDrag } from '../lib/dnd'
+import { artistNames, cx, fmtTime } from '../lib/util'
+import { createPlaylist, setLiked, useLibrary } from '../state/library'
+import {
+  clearUpcoming,
+  cycleRepeat,
+  insertAt,
+  jumpTo,
+  moveInQueue,
+  next,
+  prev,
+  removeFromQueue,
+  seek,
+  setVolume,
+  toggle,
+  toggleAutoplay,
+  toggleMute,
+  toggleShuffle,
+  usePlayer
+} from '../state/player'
+import { navigate, openMenu, toggleQueue, useUI } from '../state/ui'
+import { Art } from './Basics'
+import { askText } from './Dialogs'
+
+function SeekBar(): ReactNode {
+  const time = usePlayer((s) => s.time)
+  const duration = usePlayer((s) => s.duration)
+  const loaded = usePlayer((s) => s.loaded)
+  const ad = usePlayer((s) => s.ad)
+  const has = usePlayer((s) => s.index >= 0)
+  const [drag, setDrag] = useState<number | null>(null)
+  const bar = useRef<HTMLDivElement>(null)
+
+  const at = (clientX: number): number => {
+    const rect = bar.current?.getBoundingClientRect()
+    if (!rect || rect.width === 0) return 0
+    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * duration
+  }
+  const shown = drag ?? time
+  const pct = duration > 0 ? Math.min(100, (shown / duration) * 100) : 0
+  const enabled = has && duration > 0 && !ad
+
+  return (
+    <div className={cx('seek', !enabled && 'disabled', drag !== null && 'dragging')}>
+      <span className="time">{has ? fmtTime(shown) || '0:00' : ''}</span>
+      <div
+        ref={bar}
+        className="seek-track"
+        onPointerDown={(e) => {
+          if (!enabled) return
+          e.currentTarget.setPointerCapture(e.pointerId)
+          setDrag(at(e.clientX))
+        }}
+        onPointerMove={(e) => drag !== null && setDrag(at(e.clientX))}
+        onPointerUp={(e) => {
+          if (drag === null) return
+          seek(at(e.clientX))
+          setDrag(null)
+        }}
+        onPointerCancel={() => setDrag(null)}
+      >
+        <div className="seek-rail">
+          <div className="seek-loaded" style={{ width: `${Math.min(100, loaded * 100)}%` }} />
+          <div className="seek-fill" style={{ width: `${pct}%` }} />
+        </div>
+        <div className="seek-knob" style={{ left: `${pct}%` }} />
+      </div>
+      <span className="time">{ad ? 'Ad' : has ? fmtTime(duration) : ''}</span>
+    </div>
+  )
+}
+
+export function PlayerBar(): ReactNode {
+  const item = usePlayer((s) => s.queue[s.index])
+  const status = usePlayer((s) => s.status)
+  const shuffle = usePlayer((s) => s.shuffle)
+  const repeat = usePlayer((s) => s.repeat)
+  const autoplay = usePlayer((s) => s.autoplay)
+  const volume = usePlayer((s) => s.volume)
+  const muted = usePlayer((s) => s.muted)
+  const ad = usePlayer((s) => s.ad)
+  const liked = useLibrary((s) => (item ? !!s.liked[item.track.videoId] : false))
+  const queueOpen = useUI((s) => s.queueOpen)
+  const track = item?.track
+  const busy = status === 'loading' || status === 'buffering'
+  const playing = status === 'playing' || busy
+  const level = muted ? 0 : volume
+
+  return (
+    <footer className="playerbar">
+      <div className="pb-left">
+        {track ? (
+          <>
+            <div onContextMenu={(e) => openMenu(e, trackMenu([track]))}>
+              <Art src={track.thumb} size={56} />
+            </div>
+            <div className="pb-text">
+              <div className="pb-title" title={track.title}>
+                {track.album?.id ? <a onClick={() => navigate({ name: 'album', id: track.album?.id as string })}>{track.title}</a> : track.title}
+              </div>
+              <div className="pb-artist">
+                {ad
+                  ? 'Advertisement from YouTube'
+                  : track.artists.map((a, i) => (
+                      <span key={i}>
+                        {i > 0 && ', '}
+                        {a.id ? <a onClick={() => navigate({ name: 'artist', id: a.id as string })}>{a.name}</a> : a.name}
+                      </span>
+                    ))}
+              </div>
+            </div>
+            <button className={cx('like', liked && 'on')} aria-label={liked ? 'Remove like' : 'Like'} onClick={() => void setLiked(track, !liked)}>
+              <Heart size={17} fill={liked ? 'currentColor' : 'none'} />
+            </button>
+          </>
+        ) : (
+          <div className="pb-idle">Pick something to play</div>
+        )}
+      </div>
+
+      <div className="pb-center">
+        <div className="pb-controls">
+          <button className={cx('icon-btn', shuffle && 'active')} title="Shuffle" aria-pressed={shuffle} onClick={toggleShuffle}>
+            <Shuffle size={17} />
+          </button>
+          <button className="icon-btn" title="Previous" disabled={!track} onClick={prev}>
+            <SkipBack size={19} fill="currentColor" />
+          </button>
+          <button className="play-main" title={playing ? 'Pause' : 'Play'} disabled={!track} onClick={toggle}>
+            {busy ? <LoaderCircle size={20} className="spin" /> : playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
+          </button>
+          <button className="icon-btn" title="Next" disabled={!track} onClick={() => next()}>
+            <SkipForward size={19} fill="currentColor" />
+          </button>
+          <button
+            className={cx('icon-btn', repeat !== 'off' && 'active')}
+            title={repeat === 'off' ? 'Repeat' : repeat === 'all' ? 'Repeating the queue' : 'Repeating this song'}
+            onClick={cycleRepeat}
+          >
+            {repeat === 'one' ? <Repeat1 size={17} /> : <Repeat size={17} />}
+          </button>
+        </div>
+        <SeekBar />
+      </div>
+
+      <div className="pb-right">
+        <button
+          className={cx('icon-btn', autoplay && 'active')}
+          title={autoplay ? 'Autoplay is on: similar songs keep playing when the queue ends' : 'Autoplay is off'}
+          aria-pressed={autoplay}
+          onClick={toggleAutoplay}
+        >
+          <InfinityIcon size={18} />
+        </button>
+        <button className="icon-btn" title={muted ? 'Unmute' : 'Mute'} onClick={toggleMute}>
+          {level === 0 ? <VolumeX size={18} /> : level < 50 ? <Volume1 size={18} /> : <Volume2 size={18} />}
+        </button>
+        <input
+          className="volume"
+          type="range"
+          min={0}
+          max={100}
+          value={level}
+          aria-label="Volume"
+          style={{ '--pct': `${level}%` } as React.CSSProperties}
+          onChange={(e) => setVolume(Number(e.target.value))}
+        />
+        <button className={cx('icon-btn', queueOpen && 'active')} title="Queue" aria-pressed={queueOpen} onClick={toggleQueue}>
+          <ListMusic size={18} />
+        </button>
+      </div>
+    </footer>
+  )
+}
+
+export function QueuePanel(): ReactNode {
+  const queue = usePlayer((s) => s.queue)
+  const index = usePlayer((s) => s.index)
+  const playing = usePlayer((s) => s.status === 'playing' || s.status === 'buffering' || s.status === 'loading')
+  const signedIn = useLibrary((s) => !!s.account?.signedIn)
+  const [dropAt, setDropAt] = useState<number | null>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const currentUid = queue[index]?.uid
+
+  useEffect(() => {
+    list.current?.querySelector('.q-item.current')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [currentUid])
+
+  const accepts = (): boolean => {
+    const kind = getDrag()?.kind
+    return kind === 'queue' || kind === 'tracks'
+  }
+
+  const drop = (position: number): void => {
+    const d = getDrag()
+    setDropAt(null)
+    endDrag()
+    if (d?.kind === 'tracks') insertAt(d.tracks, position)
+    else if (d?.kind === 'queue') {
+      const moving = new Set(d.uids)
+      let i = position
+      while (i < queue.length && moving.has(queue[i].uid)) i++
+      moveInQueue(d.uids, i < queue.length ? queue[i].uid : null)
+    }
+  }
+
+  const upcoming = queue.length - index - 1
+
+  return (
+    <aside className="queue">
+      <div className="queue-head">
+        <div>
+          <h2>Queue</h2>
+          <span className="muted">{queue.length === 0 ? 'Empty' : `${upcoming} up next`}</span>
+        </div>
+        <div className="queue-actions">
+          <button
+            className="icon-btn small"
+            title="Save the queue as a playlist"
+            disabled={queue.length === 0 || !signedIn}
+            onClick={async () => {
+              const name = await askText({ title: 'Save queue as playlist', label: 'Name', initial: 'Queue ' + new Date().toLocaleDateString(), confirm: 'Create' })
+              if (name) await createPlaylist(name, queue.map((q) => q.track))
+            }}
+          >
+            <ListPlus size={16} />
+          </button>
+          <button className="icon-btn small" title="Clear everything after this song" disabled={upcoming <= 0} onClick={clearUpcoming}>
+            <Trash2 size={16} />
+          </button>
+        </div>
+      </div>
+
+      <div
+        ref={list}
+        className="queue-list"
+        onDragOver={(e) => {
+          if (!accepts()) return
+          e.preventDefault()
+          if (e.target === e.currentTarget) setDropAt(queue.length)
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropAt(null)
+        }}
+        onDrop={(e) => {
+          if (!accepts()) return
+          e.preventDefault()
+          drop(dropAt ?? queue.length)
+        }}
+      >
+        {queue.length === 0 && <div className="queue-empty">Songs you play show up here. Drag songs in, or use “Play next” and “Add to queue”.</div>}
+        {queue.map((q, i) => (
+          <div
+            key={q.uid}
+            className={cx('q-item', i === index && 'current', i < index && 'played', dropAt === i && 'drop-before', dropAt === i + 1 && i === queue.length - 1 && 'drop-after')}
+            draggable
+            onDoubleClick={() => jumpTo(q.uid)}
+            onContextMenu={(e) =>
+              openMenu(e, [
+                { label: 'Play now', icon: <Play size={15} />, onClick: () => jumpTo(q.uid) },
+                { label: 'Remove from queue', icon: <X size={15} />, onClick: () => removeFromQueue([q.uid]) },
+                { separator: true },
+                ...trackMenu([q.track]).slice(3)
+              ])
+            }
+            onDragStart={(e) => startDrag(e, { kind: 'queue', uids: [q.uid] }, q.track.title)}
+            onDragEnd={() => {
+              endDrag()
+              setDropAt(null)
+            }}
+            onDragOver={(e) => {
+              if (!accepts()) return
+              e.preventDefault()
+              e.stopPropagation()
+              const rect = e.currentTarget.getBoundingClientRect()
+              const position = e.clientY < rect.top + rect.height / 2 ? i : i + 1
+              if (position !== dropAt) setDropAt(position)
+            }}
+          >
+            <button className="q-art" aria-label={'Play ' + q.track.title} onClick={() => (i === index ? toggle() : jumpTo(q.uid))}>
+              <Art src={q.track.thumb} size={40} />
+              <span className="q-play">
+                {i === index && playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
+              </span>
+            </button>
+            <div className="q-text">
+              <div className="q-title" title={q.track.title}>
+                {q.track.title}
+              </div>
+              <div className="q-sub">
+                {q.auto && <span className="q-auto">Autoplay</span>}
+                {artistNames(q.track)}
+              </div>
+            </div>
+            <span className="q-dur">{fmtTime(q.track.duration)}</span>
+            <button className="icon-btn small q-remove" aria-label="Remove from queue" onClick={() => removeFromQueue([q.uid])}>
+              <X size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </aside>
+  )
+}
