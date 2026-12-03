@@ -1,0 +1,132 @@
+// A Ctrl+K command palette: jump to any screen or playlist, run playback and library
+// actions, or fall through to a YouTube search — all from the keyboard.
+
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { BarChart3, Download, FolderPlus, History, Home, Library, ListMusic, Play, Plus, Repeat, Search, Shuffle, SkipBack, SkipForward, Sparkles, Upload } from 'lucide-react'
+import { newPlaylistFrom } from '../lib/actions'
+import { exportBackup, importBackup } from '../lib/backup'
+import { cx } from '../lib/util'
+import { LIKED, useLibrary } from '../state/library'
+import { addFolder, useMeta } from '../state/meta'
+import { cycleRepeat, next, prev, toggle, toggleShuffle } from '../state/player'
+import { closePalette, navigate, toggleQueue, useUI, type Route } from '../state/ui'
+import { openSmartEditor } from '../views/Local'
+import { askText } from './Dialogs'
+
+interface Command {
+  id: string
+  title: string
+  hint?: string
+  icon: ReactNode
+  run: () => void
+}
+
+export function CommandPalette(): ReactNode {
+  const playlists = useLibrary((s) => s.playlists)
+  const hidden = useMeta((s) => s.hidden)
+  const smart = useMeta((s) => s.smart)
+  const [q, setQ] = useState('')
+  const [active, setActive] = useState(0)
+  const input = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => input.current?.focus(), [])
+
+  const commands = useMemo<Command[]>(() => {
+    const go = (route: Route) => () => {
+      navigate(route)
+      closePalette()
+    }
+    const act = (fn: () => void) => () => {
+      fn()
+      closePalette()
+    }
+    const base: Command[] = [
+      { id: 'home', title: 'Go to Home', icon: <Home size={16} />, run: go({ name: 'home' }) },
+      { id: 'library', title: 'Go to Library', icon: <Library size={16} />, run: go({ name: 'library' }) },
+      { id: 'recent', title: 'Go to Recently played', icon: <History size={16} />, run: go({ name: 'recent' }) },
+      { id: 'stats', title: 'Go to Listening stats', icon: <BarChart3 size={16} />, run: go({ name: 'stats' }) },
+      { id: 'playpause', title: 'Play / Pause', icon: <Play size={16} />, run: act(toggle) },
+      { id: 'next', title: 'Next track', icon: <SkipForward size={16} />, run: act(() => next()) },
+      { id: 'prev', title: 'Previous track', icon: <SkipBack size={16} />, run: act(prev) },
+      { id: 'shuffle', title: 'Toggle shuffle', icon: <Shuffle size={16} />, run: act(toggleShuffle) },
+      { id: 'repeat', title: 'Cycle repeat', icon: <Repeat size={16} />, run: act(cycleRepeat) },
+      { id: 'queue', title: 'Toggle the queue', icon: <ListMusic size={16} />, run: act(toggleQueue) },
+      { id: 'newpl', title: 'New playlist…', icon: <Plus size={16} />, run: act(() => void newPlaylistFrom([])) },
+      { id: 'newsmart', title: 'New smart playlist…', icon: <Sparkles size={16} />, run: act(() => openSmartEditor()) },
+      {
+        id: 'newfolder',
+        title: 'New folder…',
+        icon: <FolderPlus size={16} />,
+        run: act(async () => {
+          const name = await askText({ title: 'New folder', label: 'Folder name', confirm: 'Create' })
+          if (name) addFolder(name)
+        })
+      },
+      { id: 'backup', title: 'Back up to a file…', icon: <Download size={16} />, run: act(() => void exportBackup()) },
+      { id: 'restore', title: 'Restore from a file…', icon: <Upload size={16} />, run: act(() => void importBackup()) }
+    ]
+    const dyn: Command[] = playlists
+      .filter((p) => !hidden.includes(p.id))
+      .map((p) => ({ id: 'pl' + p.id, title: p.id === LIKED ? 'Liked Music' : p.title, hint: 'Playlist', icon: <ListMusic size={16} />, run: go({ name: 'playlist', id: p.id }) }))
+    const sm: Command[] = smart.map((s) => ({ id: 'sm' + s.id, title: s.name, hint: 'Smart playlist', icon: <Sparkles size={16} />, run: go({ name: 'smart', id: s.id }) }))
+    return [...base, ...dyn, ...sm]
+  }, [playlists, hidden, smart])
+
+  const query = q.trim().toLowerCase()
+  const results = useMemo(() => {
+    const list = query ? commands.filter((c) => c.title.toLowerCase().includes(query) || c.hint?.toLowerCase().includes(query)) : commands
+    const out = list.slice(0, 40)
+    if (q.trim()) out.push({ id: 'search', title: `Search for “${q.trim()}”`, hint: 'YouTube', icon: <Search size={16} />, run: () => (navigate({ name: 'search', q: q.trim() }), closePalette()) })
+    return out
+  }, [commands, query, q])
+
+  useEffect(() => setActive(0), [query])
+  useEffect(() => {
+    listRef.current?.querySelector('.palette-item.active')?.scrollIntoView({ block: 'nearest' })
+  }, [active])
+
+  const run = (i: number): void => results[i]?.run()
+
+  return (
+    <div className="palette-backdrop" onMouseDown={closePalette}>
+      <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="palette-input">
+          <Search size={18} />
+          <input
+            ref={input}
+            value={q}
+            placeholder="Type a command or search…"
+            spellCheck={false}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                setActive((a) => Math.min(a + 1, results.length - 1))
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                setActive((a) => Math.max(a - 1, 0))
+              } else if (e.key === 'Enter') {
+                e.preventDefault()
+                run(active)
+              } else if (e.key === 'Escape') {
+                e.preventDefault()
+                closePalette()
+              }
+            }}
+          />
+        </div>
+        <div className="palette-list" ref={listRef}>
+          {results.length === 0 && <div className="palette-empty">No matching commands</div>}
+          {results.map((c, i) => (
+            <button key={c.id} className={cx('palette-item', i === active && 'active')} onMouseMove={() => setActive(i)} onClick={() => run(i)}>
+              <span className="palette-icon">{c.icon}</span>
+              <span className="palette-title">{c.title}</span>
+              {c.hint && <span className="palette-hint">{c.hint}</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}

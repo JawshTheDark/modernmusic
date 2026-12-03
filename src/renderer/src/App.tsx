@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, Upload, User, X } from 'lucide-react'
 import type { AppEvent, LinkInfo } from '../../shared/types'
 import { ContextMenu, ScrollContext, Spinner, Toasts } from './components/Basics'
+import { CommandPalette } from './components/CommandPalette'
 import { askConfirm } from './components/Dialogs'
 import { PlayerBar, QueuePanel } from './components/Player'
 import { Sidebar } from './components/Sidebar'
@@ -11,7 +12,7 @@ import { exportBackup, importBackup } from './lib/backup'
 import { browseSignedOut, continueWithoutPremium, hydrateLibrary, onPageReady, refreshLibrary, showLink, signOut, useLibrary } from './state/library'
 import { hydrateMeta } from './state/meta'
 import { handlePlayerEvent, hydratePlayer, next, prev, toggle, usePlayer } from './state/player'
-import { goBack, goForward, navigate, openMenuAt, toast, useUI, type MenuItem, type Route } from './state/ui'
+import { goBack, goForward, navigate, openMenuAt, toast, togglePalette, useUI, type MenuItem, type Route } from './state/ui'
 import { HomeView, LibraryView, SearchView } from './views/Browse'
 import { AlbumView, ArtistView, PlaylistView } from './views/Collection'
 import { RecentView, SmartView, StatsView, TagView } from './views/Local'
@@ -77,7 +78,7 @@ function SearchBox(): ReactNode {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const typing = (e.target as HTMLElement).closest('input, textarea, select')
-      if ((e.ctrlKey && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing)) {
+      if (e.key === '/' && !typing) {
         e.preventDefault()
         input.current?.focus()
         input.current?.select()
@@ -410,6 +411,7 @@ export function App(): ReactNode {
   const route = useUI((s) => s.route)
   const queueOpen = useUI((s) => s.queueOpen)
   const webVisible = useUI((s) => s.webVisible)
+  const paletteOpen = useUI((s) => s.paletteOpen)
   const modal = useUI((s) => s.modal)
 
   useEffect(() => {
@@ -424,6 +426,11 @@ export function App(): ReactNode {
     const onKey = (e: KeyboardEvent): void => {
       const target = e.target as HTMLElement
       const typing = !!target.closest('input, textarea, select, [contenteditable]')
+      if (e.ctrlKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        togglePalette()
+        return
+      }
       if (e.code === 'Space' && !typing && !target.closest('button')) {
         e.preventDefault()
         toggle()
@@ -465,6 +472,7 @@ export function App(): ReactNode {
       <PlayerBar />
       <ContextMenu />
       <Toasts />
+      {paletteOpen && <CommandPalette />}
       {modal}
     </div>
   )
