@@ -1,9 +1,10 @@
 // Home, search and the library overview.
 
 import { useMemo, useState, type ReactNode } from 'react'
-import { ListMusic, Plus, Search, Sparkles } from 'lucide-react'
+import { ArrowLeftRight, ListMusic, Plus, Search, Sparkles } from 'lucide-react'
 import type { Card, SearchFilter, Track } from '../../../shared/types'
 import { Art, CardTile, Notice, ShelfRow, Spinner } from '../components/Basics'
+import { openCompare } from '../components/PlaylistCompare'
 import { TrackList } from '../components/TrackList'
 import { cardMenu, newPlaylistFrom, openCard, playCard } from '../lib/actions'
 import { yt } from '../lib/api'
@@ -178,6 +179,9 @@ export function LibraryView(): ReactNode {
         </button>
         <button className="btn" onClick={() => openSmartEditor()}>
           <Sparkles size={15} /> New smart playlist
+        </button>
+        <button className="btn" onClick={openCompare}>
+          <ArrowLeftRight size={15} /> Compare
         </button>
       </div>
 

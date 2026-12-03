@@ -2,9 +2,10 @@
 // actions, or fall through to a YouTube search — all from the keyboard.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { BarChart3, Download, FolderPlus, History, Home, Library, ListMusic, Play, Plus, Repeat, Search, Shuffle, SkipBack, SkipForward, Sparkles, Upload } from 'lucide-react'
+import { ArrowLeftRight, BarChart3, Download, FolderPlus, History, Home, Library, ListMusic, Play, Plus, Repeat, Search, Shuffle, SkipBack, SkipForward, Sparkles, Upload } from 'lucide-react'
 import { newPlaylistFrom } from '../lib/actions'
 import { exportBackup, importBackup } from '../lib/backup'
+import { openCompare } from './PlaylistCompare'
 import { cx } from '../lib/util'
 import { LIKED, useLibrary } from '../state/library'
 import { addFolder, useMeta } from '../state/meta'
@@ -54,6 +55,7 @@ export function CommandPalette(): ReactNode {
       { id: 'queue', title: 'Toggle the queue', icon: <ListMusic size={16} />, run: act(toggleQueue) },
       { id: 'newpl', title: 'New playlist…', icon: <Plus size={16} />, run: act(() => void newPlaylistFrom([])) },
       { id: 'newsmart', title: 'New smart playlist…', icon: <Sparkles size={16} />, run: act(() => openSmartEditor()) },
+      { id: 'compare', title: 'Compare playlists…', icon: <ArrowLeftRight size={16} />, run: act(() => openCompare()) },
       {
         id: 'newfolder',
         title: 'New folder…',
