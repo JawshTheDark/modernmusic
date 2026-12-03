@@ -1546,14 +1546,14 @@ textarea.input {
 
 .visual-close {
   position: absolute;
-  top: 16px;
-  right: 16px;
+  top: 14px;
+  left: 16px;
   z-index: 2;
 }
 
 .visual-styles {
   position: absolute;
-  top: 16px;
+  top: 14px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;

@@ -1,20 +1,21 @@
-// A full-screen visualizer for the now-playing track. It streams a real frequency spectrum
-// from the hidden YouTube player (Web Audio) and draws a live spectrum, spectrogram and
-// waveform. When no real signal is available (DRM-protected audio, or still starting) it
-// falls back to a procedural animation so it still looks alive.
+// A full-screen visualizer for the now-playing track. It captures the system audio output
+// (see lib/spectrum) and draws several real, audio-reactive styles. When no signal is
+// available it falls back to procedural motion so it still looks alive.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, AudioLines, LayoutGrid, Pause, Play, SkipBack, SkipForward, X } from 'lucide-react'
+import { Activity, AudioLines, LayoutGrid, Pause, Play, Radar, SkipBack, SkipForward, Waves, X } from 'lucide-react'
 import { artistNames, cx, thumb } from '../lib/util'
-import { getSpectrum, startSpectrum, stopSpectrum } from '../lib/spectrum'
+import { getSpectrum, getWaveform, startSpectrum, stopSpectrum } from '../lib/spectrum'
 import { next, prev, toggle, usePlayer } from '../state/player'
 import { closeVisual } from '../state/ui'
 
-const STYLES = ['bars', 'wave', 'spectro'] as const
+const STYLES = ['bars', 'scope', 'radial', 'wave', 'spectro'] as const
 type Style = (typeof STYLES)[number]
 
 const STYLE_ICON: Record<Style, ReactNode> = {
   bars: <Activity size={16} />,
+  scope: <Waves size={16} />,
+  radial: <Radar size={16} />,
   wave: <AudioLines size={16} />,
   spectro: <LayoutGrid size={16} />
 }
@@ -22,12 +23,12 @@ const STYLE_ICON: Record<Style, ReactNode> = {
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
 function heat(v: number): string {
   if (v <= 0.001) return 'rgb(12,12,18)'
-  const stops: [number, number, number][] = v < 0.5 ? [[22, 22, 32], [255, 77, 109]] : [[255, 77, 109], [255, 210, 140]]
+  const s: [number, number, number][] = v < 0.5 ? [[22, 22, 32], [255, 77, 109]] : [[255, 77, 109], [255, 210, 140]]
   const f = v < 0.5 ? v / 0.5 : (v - 0.5) / 0.5
-  return `rgb(${lerp(stops[0][0], stops[1][0], f) | 0},${lerp(stops[0][1], stops[1][1], f) | 0},${lerp(stops[0][2], stops[1][2], f) | 0})`
+  return `rgb(${lerp(s[0][0], s[1][0], f) | 0},${lerp(s[0][1], s[1][1], f) | 0},${lerp(s[0][2], s[1][2], f) | 0})`
 }
 
-function barPath(ctx: CanvasRenderingContext2D, x: number, bw: number, h: number, H: number): void {
+function bar(ctx: CanvasRenderingContext2D, x: number, bw: number, h: number, H: number): void {
   const y = H - h
   const r = Math.min(bw / 2, h / 2)
   ctx.beginPath()
@@ -42,14 +43,14 @@ function barPath(ctx: CanvasRenderingContext2D, x: number, bw: number, h: number
 }
 
 function drawBars(ctx: CanvasRenderingContext2D, W: number, H: number, bins: number[] | null, t: number, k: number): void {
-  const n = bins ? bins.length : 56
+  const n = bins ? bins.length : 64
   const gap = W / n
   const bw = gap * 0.55
   const base = H * 0.012
   for (let i = 0; i < n; i++) {
     const v = bins ? bins[i] / 255 : (Math.sin(t * 2.1 + i * 0.5) * 0.5 + Math.sin(t * 3.7 + i * 0.27) * 0.3 + Math.sin(t * 1.3 + i * 0.9) * 0.2) * 0.5 + 0.5
     const h = base + v * H * (bins ? 0.9 : 0.6 * k)
-    barPath(ctx, i * gap + (gap - bw) / 2, bw, Math.max(1, h), H)
+    bar(ctx, i * gap + (gap - bw) / 2, bw, Math.max(1, h), H)
   }
 }
 
@@ -69,6 +70,43 @@ function drawWave(ctx: CanvasRenderingContext2D, W: number, H: number, bins: num
     ctx.stroke()
   }
   ctx.globalAlpha = 1
+}
+
+function drawScope(ctx: CanvasRenderingContext2D, W: number, H: number, w: number[] | null, t: number, k: number): void {
+  const n = w ? w.length : 256
+  ctx.lineWidth = Math.max(2, H * 0.005)
+  ctx.lineJoin = 'round'
+  ctx.beginPath()
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * W
+    const v = w ? (w[i] - 128) / 128 : Math.sin(i * 0.08 + t * 4) * 0.3 * k
+    const y = H / 2 + v * H * 0.4
+    if (i === 0) ctx.moveTo(x, y)
+    else ctx.lineTo(x, y)
+  }
+  ctx.stroke()
+}
+
+function drawRadial(ctx: CanvasRenderingContext2D, W: number, H: number, bins: number[] | null, t: number, k: number): void {
+  const cx2 = W / 2
+  const cy = H / 2
+  const min = Math.min(W, H)
+  const R = min * 0.2
+  const n = bins ? bins.length : 72
+  ctx.lineCap = 'round'
+  ctx.lineWidth = Math.max(2, ((2 * Math.PI * R) / n) * 0.55)
+  for (let i = 0; i < n; i++) {
+    const ang = (i / n) * Math.PI * 2 - Math.PI / 2 + t * 0.08
+    const v = bins ? bins[i] / 255 : (Math.sin(t * 2 + i * 0.4) * 0.5 + 0.5) * 0.5 * k
+    const outer = R + min * 0.02 + v * min * 0.22
+    const c = Math.cos(ang)
+    const s = Math.sin(ang)
+    ctx.beginPath()
+    ctx.moveTo(cx2 + c * R, cy + s * R)
+    ctx.lineTo(cx2 + c * outer, cy + s * outer)
+    ctx.stroke()
+  }
+  ctx.lineCap = 'butt'
 }
 
 export function Visualizer(): ReactNode {
@@ -149,7 +187,9 @@ export function Visualizer(): ReactNode {
         ctx.fillStyle = grad
         ctx.strokeStyle = grad
         if (s === 'bars') drawBars(ctx, W, H, bins, t, k)
-        else drawWave(ctx, W, H, bins, t, k)
+        else if (s === 'wave') drawWave(ctx, W, H, bins, t, k)
+        else if (s === 'scope') drawScope(ctx, W, H, getWaveform(), t, k)
+        else drawRadial(ctx, W, H, bins, t, k)
       }
     }
     raf = requestAnimationFrame(draw)

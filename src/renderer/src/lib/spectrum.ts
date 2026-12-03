@@ -1,23 +1,33 @@
-// Real audio spectrum for the visualizer. We can't reliably read YouTube's own media element
-// (its stream is protected), so instead we capture the system audio OUTPUT via loopback
-// (granted in the main process) and analyse that — it's the final mix, immune to DRM, and
-// read-only so playback is untouched. Kept outside React so ~60fps updates never re-render.
+// Real audio for the visualizer. We can't reliably read YouTube's own media element (its
+// stream is protected), so instead we capture the system audio OUTPUT via loopback (granted
+// in the main process) and analyse that — the final mix, immune to DRM, and read-only so
+// playback is untouched. Exposes both a log-frequency spectrum and the time-domain waveform.
+// Kept outside React so ~60fps updates never re-render.
 
-let latest: number[] | null = null
-let lastAt = 0
+let bins: number[] | null = null
+let binsAt = 0
+let wave: number[] | null = null
+let waveAt = 0
 
-export function setSpectrum(bins: number[] | null): void {
-  latest = bins
-  lastAt = performance.now()
+export function setSpectrum(value: number[] | null): void {
+  bins = value
+  binsAt = performance.now()
 }
 
-/** Latest bins (0–255), or null when no capture is running or it failed. */
+/** Latest frequency bins (0–255), or null when no capture is running. */
 export function getSpectrum(): number[] | null {
-  if (!latest || performance.now() - lastAt > 500) return null
-  return latest
+  if (!bins || performance.now() - binsAt > 500) return null
+  return bins
 }
 
-const BINS = 64
+/** Latest time-domain waveform (0–255, centred on 128), or null. */
+export function getWaveform(): number[] | null {
+  if (!wave || performance.now() - waveAt > 500) return null
+  return wave
+}
+
+const BINS = 72
+const WAVE = 256
 const MIN_HZ = 30
 const MAX_HZ = 16000
 
@@ -29,10 +39,8 @@ let raf = 0
 export async function startSpectrum(): Promise<void> {
   if (analyser) return
   try {
-    const media = navigator.mediaDevices
-    stream = await media.getDisplayMedia({ video: true, audio: true })
-    // We only want the audio; stop the screen video track immediately.
-    stream.getVideoTracks().forEach((t) => t.stop())
+    stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+    stream.getVideoTracks().forEach((t) => t.stop()) // we only want the audio
     if (stream.getAudioTracks().length === 0) {
       stopSpectrum()
       return
@@ -49,24 +57,33 @@ export async function startSpectrum(): Promise<void> {
     analyser.connect(sink)
     sink.connect(audioCtx.destination)
 
-    const data = new Uint8Array(analyser.frequencyBinCount)
-    const out = new Array(BINS).fill(0)
+    const freq = new Uint8Array(analyser.frequencyBinCount)
+    const time = new Uint8Array(analyser.fftSize)
+    const outBins = new Array(BINS).fill(0)
+    const outWave = new Array(WAVE).fill(128)
     const loop = (): void => {
       if (!analyser || !audioCtx) return
       raf = requestAnimationFrame(loop)
-      analyser.getByteFrequencyData(data)
+      analyser.getByteFrequencyData(freq)
       const nyq = audioCtx.sampleRate / 2
-      const len = data.length
+      const len = freq.length
       for (let i = 0; i < BINS; i++) {
         const f0 = MIN_HZ * Math.pow(MAX_HZ / MIN_HZ, i / BINS)
         const f1 = MIN_HZ * Math.pow(MAX_HZ / MIN_HZ, (i + 1) / BINS)
         const lo = Math.max(0, Math.min(len - 1, Math.floor((f0 / nyq) * len)))
         const hi = Math.max(lo + 1, Math.min(len, Math.floor((f1 / nyq) * len)))
         let sum = 0
-        for (let j = lo; j < hi; j++) sum += data[j]
-        out[i] = sum / (hi - lo)
+        for (let j = lo; j < hi; j++) sum += freq[j]
+        outBins[i] = sum / (hi - lo)
       }
-      setSpectrum(out)
+      bins = outBins
+      binsAt = performance.now()
+
+      analyser.getByteTimeDomainData(time)
+      const step = time.length / WAVE
+      for (let i = 0; i < WAVE; i++) outWave[i] = time[Math.floor(i * step)]
+      wave = outWave
+      waveAt = performance.now()
     }
     raf = requestAnimationFrame(loop)
   } catch {
@@ -86,5 +103,6 @@ export function stopSpectrum(): void {
     audioCtx = null
   }
   analyser = null
-  setSpectrum(null)
+  bins = null
+  wave = null
 }
