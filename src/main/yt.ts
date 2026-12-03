@@ -449,8 +449,10 @@ export function createYt(transport: Transport): YtApi {
       const editableHeader = findFirst(res, 'musicEditablePlaylistDetailHeaderRenderer')
       const header = findFirst(res, 'musicResponsiveHeaderRenderer') ?? findFirst(res, 'musicDetailHeaderRenderer') ?? {}
       return {
+        // Empty for a just-created playlist YouTube hasn't populated yet; the caller keeps the
+        // name it already knows instead of overwriting it with a placeholder.
         id: playlistId,
-        title: text(header.title) || 'Playlist',
+        title: text(header.title) || '',
         subtitle: text(header.subtitle) || undefined,
         info: text(header.secondSubtitle) || undefined,
         author: text(header.straplineTextOne) || text(header.facepile?.avatarStackViewModel?.text) || undefined,

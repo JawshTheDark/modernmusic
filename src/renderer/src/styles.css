@@ -1932,6 +1932,18 @@ textarea.input {
   min-width: 0;
 }
 
+.pb-nowplaying {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  cursor: grab;
+}
+
+.pb-nowplaying:active {
+  cursor: grabbing;
+}
+
 .pb-text {
   min-width: 0;
 }

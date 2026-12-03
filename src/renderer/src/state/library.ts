@@ -128,18 +128,24 @@ export function loadPlaylist(id: string, force = false): Promise<PlaylistDetail 
   const job = yt
     .playlist(id)
     .then((detail) => {
+      let fixed = detail
       set((s) => {
         const failed = { ...s.failed }
         delete failed[id]
+        const existing = s.playlists.find((p) => p.id === id)
+        // A freshly created playlist can come back with no title yet; keep the name we already
+        // have rather than showing a blank or placeholder.
+        const title = detail.title || existing?.title || 'Playlist'
+        fixed = detail.title ? detail : { ...detail, title }
         return {
-          details: { ...s.details, [id]: detail },
+          details: { ...s.details, [id]: fixed },
           failed,
           liked: id === LIKED ? likedMap(detail) : s.liked,
           // keep the sidebar's title and artwork in step with what YouTube now says
-          playlists: s.playlists.map((p) => (p.id === id ? { ...p, title: detail.title, thumb: detail.thumb ?? p.thumb } : p))
+          playlists: s.playlists.map((p) => (p.id === id ? { ...p, title, thumb: detail.thumb ?? p.thumb } : p))
         }
       })
-      return detail
+      return fixed
     })
     .catch((err) => {
       set((s) => ({ failed: { ...s.failed, [id]: errText(err) } }))

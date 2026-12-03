@@ -173,10 +173,16 @@ export function PlayerBar(): ReactNode {
       <div className="pb-left">
         {track ? (
           <>
-            <div onContextMenu={(e) => openMenu(e, trackMenu([track]))}>
+            <div
+              className="pb-nowplaying"
+              draggable
+              onDragStart={(e) => startDrag(e, { kind: 'tracks', tracks: [track] }, track.title)}
+              onDragEnd={endDrag}
+              onContextMenu={(e) => openMenu(e, trackMenu([track]))}
+              title="Drag to a playlist to add it"
+            >
               <Art src={track.thumb} size={56} />
-            </div>
-            <div className="pb-text">
+              <div className="pb-text">
               <div className="pb-title" title={track.title}>
                 {track.album?.id ? <a onClick={() => navigate({ name: 'album', id: track.album?.id as string })}>{track.title}</a> : track.title}
               </div>
@@ -190,6 +196,7 @@ export function PlayerBar(): ReactNode {
                       </span>
                     ))}
               </div>
+            </div>
             </div>
             <button className={cx('like', liked && 'on')} aria-label={liked ? 'Remove like' : 'Like'} onClick={() => void setLiked(track, !liked)}>
               <Heart size={17} fill={liked ? 'currentColor' : 'none'} />
