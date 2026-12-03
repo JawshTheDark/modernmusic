@@ -156,6 +156,7 @@ export type AppEvent =
   | { type: 'ended'; videoId?: string }
   | { type: 'error'; code: number; videoId?: string }
   | { type: 'media'; action: 'next' | 'prev' | 'playpause' }
+  | { type: 'audio'; bins: number[] | null }
   | { type: 'web'; visible: boolean }
   | { type: 'linked' }
 

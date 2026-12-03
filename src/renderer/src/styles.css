@@ -1570,6 +1570,23 @@ textarea.input {
   color: var(--accent);
 }
 
+.visual-live {
+  align-self: center;
+  margin-left: 6px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--faint);
+  background: rgba(255, 255, 255, 0.06);
+  white-space: nowrap;
+}
+
+.visual-live.on {
+  color: #fff;
+  background: var(--accent-soft);
+}
+
 .visual-center {
   position: relative;
   z-index: 1;

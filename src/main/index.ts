@@ -27,7 +27,7 @@ let yt: YtApi | null = null
 let link: LinkServer | null = null
 let tray: Tray | null = null
 
-const EVENT_TYPES = new Set(['state', 'tick', 'ended', 'error', 'media'])
+const EVENT_TYPES = new Set(['state', 'tick', 'ended', 'error', 'media', 'audio'])
 
 function send(event: AppEvent): void {
   if (win && !win.isDestroyed()) win.webContents.send('event', event)
@@ -172,6 +172,8 @@ function registerIpc(): void {
         return player.mute(a[0] === true)
       case 'rate':
         return player.rate(Number(a[0]) || 1)
+      case 'spectrum':
+        return player.spectrum(a[0] === true)
       case 'stop':
         return player.stop()
       default:
@@ -277,6 +279,7 @@ function registerIpc(): void {
     else if (type === 'ended') send({ type, videoId })
     else if (type === 'error') send({ type, code: num(d.code), videoId })
     else if (type === 'media' && (d.action === 'next' || d.action === 'prev')) send({ type, action: d.action })
+    else if (type === 'audio') send({ type, bins: Array.isArray(d.bins) ? (d.bins as unknown[]).slice(0, 128).map((n) => (typeof n === 'number' ? n : 0)) : null })
   })
 }
 

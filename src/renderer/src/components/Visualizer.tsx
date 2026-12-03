@@ -1,53 +1,68 @@
-// A full-screen visualizer for the now-playing track. The audio itself plays inside a separate
-// hidden view, so these are procedural animations driven by the play/pause state and time
-// (not a live frequency analysis) — smooth, lightweight, and risk-free for playback.
+// A full-screen visualizer for the now-playing track. It streams a real frequency spectrum
+// from the hidden YouTube player (Web Audio) and draws a live spectrum, spectrogram and
+// waveform. When no real signal is available (DRM-protected audio, or still starting) it
+// falls back to a procedural animation so it still looks alive.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, AudioLines, Circle, Pause, Play, SkipBack, SkipForward, X } from 'lucide-react'
+import { Activity, AudioLines, LayoutGrid, Pause, Play, SkipBack, SkipForward, X } from 'lucide-react'
 import { artistNames, cx, thumb } from '../lib/util'
+import { getSpectrum, startSpectrum, stopSpectrum } from '../lib/spectrum'
 import { next, prev, toggle, usePlayer } from '../state/player'
 import { closeVisual } from '../state/ui'
 
-const STYLES = ['bars', 'wave', 'blobs'] as const
+const STYLES = ['bars', 'wave', 'spectro'] as const
 type Style = (typeof STYLES)[number]
 
 const STYLE_ICON: Record<Style, ReactNode> = {
   bars: <Activity size={16} />,
   wave: <AudioLines size={16} />,
-  blobs: <Circle size={16} />
+  spectro: <LayoutGrid size={16} />
 }
 
-function drawBars(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, k: number): void {
-  const n = 56
+const lerp = (a: number, b: number, t: number): number => a + (b - a) * t
+function heat(v: number): string {
+  if (v <= 0.001) return 'rgb(12,12,18)'
+  const stops: [number, number, number][] = v < 0.5 ? [[22, 22, 32], [255, 77, 109]] : [[255, 77, 109], [255, 210, 140]]
+  const f = v < 0.5 ? v / 0.5 : (v - 0.5) / 0.5
+  return `rgb(${lerp(stops[0][0], stops[1][0], f) | 0},${lerp(stops[0][1], stops[1][1], f) | 0},${lerp(stops[0][2], stops[1][2], f) | 0})`
+}
+
+function barPath(ctx: CanvasRenderingContext2D, x: number, bw: number, h: number, H: number): void {
+  const y = H - h
+  const r = Math.min(bw / 2, h / 2)
+  ctx.beginPath()
+  ctx.moveTo(x, H)
+  ctx.lineTo(x, y + r)
+  ctx.arcTo(x, y, x + r, y, r)
+  ctx.lineTo(x + bw - r, y)
+  ctx.arcTo(x + bw, y, x + bw, y + r, r)
+  ctx.lineTo(x + bw, H)
+  ctx.closePath()
+  ctx.fill()
+}
+
+function drawBars(ctx: CanvasRenderingContext2D, W: number, H: number, bins: number[] | null, t: number, k: number): void {
+  const n = bins ? bins.length : 56
   const gap = W / n
-  const bw = gap * 0.5
-  const base = H * 0.06
+  const bw = gap * 0.55
+  const base = H * 0.012
   for (let i = 0; i < n; i++) {
-    const a = Math.sin(t * 2.1 + i * 0.5) * 0.5 + Math.sin(t * 3.7 + i * 0.27) * 0.3 + Math.sin(t * 1.3 + i * 0.9) * 0.2
-    const h = base + (a * 0.5 + 0.5) * H * 0.62 * k
-    const x = i * gap + (gap - bw) / 2
-    const y = H - h
-    const r = Math.min(bw / 2, h / 2)
-    ctx.beginPath()
-    ctx.moveTo(x, H)
-    ctx.lineTo(x, y + r)
-    ctx.arcTo(x, y, x + r, y, r)
-    ctx.lineTo(x + bw - r, y)
-    ctx.arcTo(x + bw, y, x + bw, y + r, r)
-    ctx.lineTo(x + bw, H)
-    ctx.closePath()
-    ctx.fill()
+    const v = bins ? bins[i] / 255 : (Math.sin(t * 2.1 + i * 0.5) * 0.5 + Math.sin(t * 3.7 + i * 0.27) * 0.3 + Math.sin(t * 1.3 + i * 0.9) * 0.2) * 0.5 + 0.5
+    const h = base + v * H * (bins ? 0.9 : 0.6 * k)
+    barPath(ctx, i * gap + (gap - bw) / 2, bw, Math.max(1, h), H)
   }
 }
 
-function drawWave(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, k: number): void {
+function drawWave(ctx: CanvasRenderingContext2D, W: number, H: number, bins: number[] | null, t: number, k: number): void {
+  const n = bins ? bins.length : 0
   ctx.lineWidth = Math.max(2, H * 0.004)
   for (let layer = 0; layer < 3; layer++) {
-    ctx.globalAlpha = 0.2 + layer * 0.3
+    ctx.globalAlpha = 0.22 + layer * 0.3
     ctx.beginPath()
     for (let x = 0; x <= W; x += 6) {
       const p = x / W
-      const y = H / 2 + Math.sin(p * 9 + t * 2 + layer * 0.8) * H * 0.16 * k * Math.sin(p * Math.PI)
+      const amp = bins ? (bins[Math.min(n - 1, Math.floor(p * n))] / 255) * H * 0.3 : H * 0.16 * k
+      const y = H / 2 + Math.sin(p * (bins ? 12 : 9) + t * (bins ? 3 : 2) + layer * 0.8) * amp * Math.sin(p * Math.PI)
       if (x === 0) ctx.moveTo(x, y)
       else ctx.lineTo(x, y)
     }
@@ -56,39 +71,31 @@ function drawWave(ctx: CanvasRenderingContext2D, W: number, H: number, t: number
   ctx.globalAlpha = 1
 }
 
-function drawBlobs(ctx: CanvasRenderingContext2D, W: number, H: number, t: number, k: number): void {
-  const min = Math.min(W, H)
-  for (let i = 0; i < 6; i++) {
-    const x = W * (0.14 + 0.145 * i) + Math.sin(t * 0.7 + i) * W * 0.05
-    const y = H / 2 + Math.cos(t * 0.9 + i * 1.3) * H * 0.22
-    const r = (0.05 + 0.035 * Math.sin(t * 2 + i)) * min * (0.5 + k)
-    const g = ctx.createRadialGradient(x, y, 0, x, y, Math.max(1, r))
-    g.addColorStop(0, 'rgba(255,90,120,0.45)')
-    g.addColorStop(1, 'rgba(255,138,76,0)')
-    ctx.fillStyle = g
-    ctx.beginPath()
-    ctx.arc(x, y, Math.max(1, r), 0, Math.PI * 2)
-    ctx.fill()
-  }
-}
-
 export function Visualizer(): ReactNode {
   const item = usePlayer((s) => s.queue[s.index])
   const playing = usePlayer((s) => s.status === 'playing' || s.status === 'buffering' || s.status === 'loading')
   const [style, setStyle] = useState<Style>('bars')
+  const [reactive, setReactive] = useState(false)
   const canvas = useRef<HTMLCanvasElement>(null)
   const playingRef = useRef(playing)
   const styleRef = useRef(style)
+  const reactiveRef = useRef(false)
   playingRef.current = playing
   styleRef.current = style
   const track = item?.track
 
   useEffect(() => {
+    startSpectrum()
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') closeVisual()
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    const badge = setInterval(() => setReactive(reactiveRef.current), 600)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      clearInterval(badge)
+      stopSpectrum()
+    }
   }, [])
 
   useEffect(() => {
@@ -98,30 +105,52 @@ export function Visualizer(): ReactNode {
     if (!ctx) return
     let raf = 0
     let k = 0
+    let prevStyle: Style | null = null
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
     const resize = (): void => {
       cv.width = Math.max(1, Math.floor(cv.clientWidth * dpr))
       cv.height = Math.max(1, Math.floor(cv.clientHeight * dpr))
+      prevStyle = null
     }
     resize()
     const ro = new ResizeObserver(resize)
     ro.observe(cv)
     const start = performance.now()
     const draw = (now: number): void => {
+      raf = requestAnimationFrame(draw)
       const t = (now - start) / 1000
       k += ((playingRef.current ? 1 : 0) - k) * 0.04
       const W = cv.width
       const H = cv.height
-      ctx.clearRect(0, 0, W, H)
-      const grad = ctx.createLinearGradient(0, 0, W, 0)
-      grad.addColorStop(0, '#ff4d6d')
-      grad.addColorStop(1, '#ff8a4c')
-      ctx.fillStyle = grad
-      ctx.strokeStyle = grad
-      if (styleRef.current === 'bars') drawBars(ctx, W, H, t, k)
-      else if (styleRef.current === 'wave') drawWave(ctx, W, H, t, k)
-      else drawBlobs(ctx, W, H, t, k)
-      raf = requestAnimationFrame(draw)
+      const bins = getSpectrum()
+      reactiveRef.current = !!bins
+      const s = styleRef.current
+      if (s !== prevStyle) {
+        ctx.clearRect(0, 0, W, H)
+        prevStyle = s
+      }
+      if (s === 'spectro') {
+        const scroll = Math.max(1, Math.round(1.6 * dpr))
+        ctx.globalCompositeOperation = 'copy'
+        ctx.drawImage(cv, -scroll, 0)
+        ctx.globalCompositeOperation = 'source-over'
+        const n = bins ? bins.length : 40
+        for (let i = 0; i < n; i++) {
+          const v = bins ? bins[i] / 255 : (Math.sin(t * 2 + i * 0.3) * 0.5 + 0.5) * 0.18 * k
+          const y = H - ((i + 1) / n) * H
+          ctx.fillStyle = heat(v)
+          ctx.fillRect(W - scroll, y, scroll, H / n + 1)
+        }
+      } else {
+        ctx.clearRect(0, 0, W, H)
+        const grad = ctx.createLinearGradient(0, 0, W, 0)
+        grad.addColorStop(0, '#ff4d6d')
+        grad.addColorStop(1, '#ff8a4c')
+        ctx.fillStyle = grad
+        ctx.strokeStyle = grad
+        if (s === 'bars') drawBars(ctx, W, H, bins, t, k)
+        else drawWave(ctx, W, H, bins, t, k)
+      }
     }
     raf = requestAnimationFrame(draw)
     return () => {
@@ -144,6 +173,7 @@ export function Visualizer(): ReactNode {
             {STYLE_ICON[s]}
           </button>
         ))}
+        <span className={cx('visual-live', reactive && 'on')}>{reactive ? 'Live audio' : 'No signal'}</span>
       </div>
       <div className="visual-center">
         {track ? (

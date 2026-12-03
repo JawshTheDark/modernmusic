@@ -183,6 +183,9 @@ export class PlayerHost {
     const r = Math.max(0.25, Math.min(2, Number(value) || 1))
     return this.call(`void window.__mym.rate(${r})`)
   }
+  spectrum(on: boolean): Promise<void> {
+    return this.call(`void (window.__mym && window.__mym.spectrum(${on ? 'true' : 'false'}))`)
+  }
   stop(): Promise<void> {
     return this.call('void window.__mym.stop()')
   }

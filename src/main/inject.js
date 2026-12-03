@@ -41,6 +41,75 @@
   let retries = 0
   let rate = 1
 
+  // ---- audio spectrum (for the visualizer) ----
+  // Taps the player's media element through Web Audio so the app can draw a real spectrum.
+  // Only runs while the visualizer asks for it. DRM-protected audio is never tapped, because
+  // routing it through Web Audio would silence it.
+  let audioTap = null
+  const tappedEls = new WeakSet()
+  let specOn = false
+  let specRaf = 0
+  let specLast = 0
+  const SPEC_BINS = 64
+  const specOut = new Array(SPEC_BINS).fill(0)
+
+  function ensureAudioTap() {
+    if (audioTap && audioTap.src) return true
+    const p = getPlayer()
+    const video = (p && p.querySelector && p.querySelector('video')) || document.querySelector('video')
+    if (!video) return false
+    if (video.mediaKeys) return false // DRM: tapping would mute it
+    try {
+      if (!audioTap) {
+        const Ctx = window.AudioContext || window.webkitAudioContext
+        if (!Ctx) return false
+        const ctx = new Ctx()
+        const analyser = ctx.createAnalyser()
+        analyser.fftSize = 2048
+        analyser.smoothingTimeConstant = 0.82
+        analyser.connect(ctx.destination)
+        audioTap = { ctx, analyser, data: new Uint8Array(analyser.frequencyBinCount), src: null }
+      }
+      if (!tappedEls.has(video)) {
+        const src = audioTap.ctx.createMediaElementSource(video)
+        src.connect(audioTap.analyser)
+        tappedEls.add(video)
+        audioTap.src = src
+      }
+      if (audioTap.ctx.state === 'suspended') audioTap.ctx.resume()
+      return true
+    } catch (e) {
+      return false
+    }
+  }
+
+  function specLoop(now) {
+    if (!specOn) return
+    specRaf = requestAnimationFrame(specLoop)
+    if (now - specLast < 33) return
+    specLast = now
+    if (!audioTap || !audioTap.src) {
+      if (!ensureAudioTap()) {
+        emit('audio', { bins: null }) // nothing to analyse (DRM, or no element yet)
+        return
+      }
+    }
+    const tap = audioTap
+    if (!tap || !tap.src) return
+    if (tap.ctx.state === 'suspended') tap.ctx.resume()
+    tap.analyser.getByteFrequencyData(tap.data)
+    const data = tap.data
+    const len = data.length
+    for (let i = 0; i < SPEC_BINS; i++) {
+      const lo = Math.min(len - 1, Math.floor(Math.pow(len, i / SPEC_BINS)))
+      const hi = Math.max(lo + 1, Math.min(len, Math.floor(Math.pow(len, (i + 1) / SPEC_BINS))))
+      let max = 0
+      for (let j = lo; j < hi; j++) if (data[j] > max) max = data[j]
+      specOut[i] = max
+    }
+    emit('audio', { bins: specOut })
+  }
+
   function applyMediaSession() {
     try {
       const ms = navigator.mediaSession
@@ -209,6 +278,15 @@
         p.setPlaybackRate(rate)
       } catch (e) {
         /* rate not accepted */
+      }
+    },
+    spectrum(on) {
+      specOn = !!on
+      cancelAnimationFrame(specRaf)
+      if (specOn) {
+        specLast = 0
+        ensureAudioTap()
+        specRaf = requestAnimationFrame(specLoop)
       }
     },
     stop() {
