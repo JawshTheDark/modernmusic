@@ -39,6 +39,7 @@
   let lastAd = false
   let lastProgress = Date.now()
   let retries = 0
+  let rate = 1
 
   function applyMediaSession() {
     try {
@@ -69,6 +70,14 @@
     if (state === 1) {
       retries = 0
       applyMediaSession()
+      // A fresh video resets the rate; reapply the chosen speed once it starts.
+      if (rate !== 1) {
+        try {
+          p.setPlaybackRate(rate)
+        } catch (e) {
+          /* rate not accepted */
+        }
+      }
     }
     if (state === 0 && current && videoId === current && !isAd(p) && endedFor !== loadSeq) {
       endedFor = loadSeq
@@ -152,6 +161,13 @@
       lastProgress = Date.now()
       if (autoplay) p.loadVideoById(videoId, start || 0)
       else p.cueVideoById(videoId, start || 0)
+      if (rate !== 1) {
+        try {
+          p.setPlaybackRate(rate)
+        } catch (e) {
+          /* rate not accepted */
+        }
+      }
       return true
     },
     play() {
@@ -184,6 +200,16 @@
       if (!p) return
       if (muted) p.mute()
       else p.unMute()
+    },
+    rate(value) {
+      rate = value || 1
+      const p = getPlayer()
+      if (!p) return
+      try {
+        p.setPlaybackRate(rate)
+      } catch (e) {
+        /* rate not accepted */
+      }
     },
     stop() {
       const p = getPlayer()

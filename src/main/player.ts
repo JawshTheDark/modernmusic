@@ -179,6 +179,10 @@ export class PlayerHost {
   mute(muted: boolean): Promise<void> {
     return this.call(`void window.__mym.mute(${muted ? 'true' : 'false'})`)
   }
+  rate(value: number): Promise<void> {
+    const r = Math.max(0.25, Math.min(2, Number(value) || 1))
+    return this.call(`void window.__mym.rate(${r})`)
+  }
   stop(): Promise<void> {
     return this.call('void window.__mym.stop()')
   }

@@ -125,6 +125,8 @@ function registerIpc(): void {
         return player.volume(Number(a[0]) || 0)
       case 'mute':
         return player.mute(a[0] === true)
+      case 'rate':
+        return player.rate(Number(a[0]) || 1)
       case 'stop':
         return player.stop()
       default:

@@ -34,6 +34,12 @@ interface PlayerState {
   autoplay: boolean
   ad: boolean
   engineReady: boolean
+  /** playback speed, 1 = normal */
+  rate: number
+  /** epoch ms when the sleep timer pauses playback, or null */
+  sleepUntil: number | null
+  /** stop when the current track ends */
+  sleepTrackEnd: boolean
 }
 
 export const usePlayer = create<PlayerState>(() => ({
@@ -49,7 +55,10 @@ export const usePlayer = create<PlayerState>(() => ({
   repeat: 'off',
   autoplay: true,
   ad: false,
-  engineReady: false
+  engineReady: false,
+  rate: 1,
+  sleepUntil: null,
+  sleepTrackEnd: false
 }))
 const set = usePlayer.setState
 const get = usePlayer.getState
@@ -58,6 +67,7 @@ let orderCounter = 0
 let countedFor: string | null = null
 let errorStreak = 0
 let extending = false
+let sleepHandle: ReturnType<typeof setTimeout> | null = null
 
 const engine = (command: string, ...args: unknown[]): void => {
   window.api.player(command, ...args).catch((err) => toast(errText(err), { kind: 'error' }))
@@ -293,6 +303,39 @@ export function cycleRepeat(): void {
 
 export const toggleAutoplay = (): void => set({ autoplay: !get().autoplay })
 
+export function setRate(value: number): void {
+  const rate = Math.max(0.25, Math.min(2, value))
+  set({ rate })
+  engine('rate', rate)
+}
+
+/** minutes until sleep, 'track' to stop at the end of this song, or null to cancel. */
+export function setSleep(spec: number | 'track' | null): void {
+  if (sleepHandle) {
+    clearTimeout(sleepHandle)
+    sleepHandle = null
+  }
+  if (spec === null) {
+    set({ sleepUntil: null, sleepTrackEnd: false })
+    return
+  }
+  if (spec === 'track') {
+    set({ sleepUntil: null, sleepTrackEnd: true })
+    return
+  }
+  const ms = spec * 60000
+  set({ sleepUntil: Date.now() + ms, sleepTrackEnd: false })
+  sleepHandle = setTimeout(() => {
+    sleepHandle = null
+    set({ sleepUntil: null })
+    const s = get()
+    if (currentItem(s) && (s.status === 'playing' || s.status === 'buffering' || s.status === 'loading')) {
+      set({ status: 'paused' })
+      engine('pause')
+    }
+  }, ms)
+}
+
 // ---------- events from the YouTube player ----------
 
 const ERRORS: Record<number, string> = {
@@ -312,6 +355,7 @@ export function handlePlayerEvent(event: AppEvent): void {
       if (!event.ready) return
       engine('volume', s.volume)
       if (s.muted) engine('mute', true)
+      if (s.rate !== 1) engine('rate', s.rate)
       // A fresh page has no idea what was playing; put the current song back where it was.
       if (item) start(s.index, { autoplay: s.status === 'playing' || s.status === 'buffering' || s.status === 'loading', at: s.time })
       return
@@ -345,6 +389,10 @@ export function handlePlayerEvent(event: AppEvent): void {
     }
     case 'ended': {
       if (!item || event.videoId !== item.track.videoId) return
+      if (s.sleepTrackEnd) {
+        set({ sleepTrackEnd: false, status: 'paused' })
+        return
+      }
       if (s.repeat === 'one') start(s.index)
       else next(true)
       return
@@ -379,6 +427,7 @@ interface Saved {
   shuffle: boolean
   repeat: Repeat
   autoplay: boolean
+  rate: number
   queueOpen: boolean
 }
 
@@ -393,6 +442,7 @@ const snapshot = (): Saved => {
     shuffle: s.shuffle,
     repeat: s.repeat,
     autoplay: s.autoplay,
+    rate: s.rate,
     queueOpen: useUI.getState().queueOpen
   }
 }
@@ -412,7 +462,8 @@ export async function hydratePlayer(): Promise<void> {
       muted: saved.muted ?? false,
       shuffle: saved.shuffle ?? false,
       repeat: saved.repeat ?? 'off',
-      autoplay: saved.autoplay ?? true
+      autoplay: saved.autoplay ?? true,
+      rate: saved.rate ?? 1
     })
     if (typeof saved.queueOpen === 'boolean') useUI.setState({ queueOpen: saved.queueOpen })
   }
@@ -427,6 +478,7 @@ export async function hydratePlayer(): Promise<void> {
       now.shuffle !== before.shuffle ||
       now.repeat !== before.repeat ||
       now.autoplay !== before.autoplay ||
+      now.rate !== before.rate ||
       now.status !== before.status
     )
       saveSoon()

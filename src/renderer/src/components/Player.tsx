@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   ChevronsRight,
+  Gauge,
   Heart,
   Infinity as InfinityIcon,
   ListMusic,
   ListPlus,
   LoaderCircle,
+  Moon,
   Pause,
   Play,
   Repeat,
@@ -35,6 +37,8 @@ import {
   prev,
   removeFromQueue,
   seek,
+  setRate,
+  setSleep,
   setVolume,
   toggle,
   toggleAutoplay,
@@ -42,7 +46,7 @@ import {
   toggleShuffle,
   usePlayer
 } from '../state/player'
-import { navigate, openMenu, toggleQueue, useUI } from '../state/ui'
+import { navigate, openMenu, openMenuAt, toggleQueue, useUI, type MenuItem } from '../state/ui'
 import { Art } from './Basics'
 import { askText } from './Dialogs'
 
@@ -91,6 +95,60 @@ function SeekBar(): ReactNode {
       </div>
       <span className="time">{ad ? 'Ad' : has ? fmtTime(duration) : ''}</span>
     </div>
+  )
+}
+
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+
+function SpeedButton(): ReactNode {
+  const rate = usePlayer((s) => s.rate)
+  const menu: MenuItem[] = SPEEDS.map((r) => ({
+    label: r === 1 ? 'Normal' : r + '×',
+    checked: Math.abs(r - rate) < 0.001,
+    onClick: () => setRate(r)
+  }))
+  return (
+    <button className={cx('icon-btn pb-speed', rate !== 1 && 'active')} title="Playback speed" onClick={(e) => openMenuAt(e.currentTarget, menu)}>
+      {rate === 1 ? <Gauge size={18} /> : <span className="pb-speed-label">{rate}×</span>}
+    </button>
+  )
+}
+
+const SLEEP_OPTIONS: { label: string; spec: number | 'track' }[] = [
+  { label: '15 minutes', spec: 15 },
+  { label: '30 minutes', spec: 30 },
+  { label: '45 minutes', spec: 45 },
+  { label: '1 hour', spec: 60 },
+  { label: 'End of this track', spec: 'track' }
+]
+
+function SleepButton(): ReactNode {
+  const sleepUntil = usePlayer((s) => s.sleepUntil)
+  const sleepTrackEnd = usePlayer((s) => s.sleepTrackEnd)
+  const [, forceTick] = useState(0)
+  const active = sleepUntil !== null || sleepTrackEnd
+
+  useEffect(() => {
+    if (sleepUntil === null) return
+    const id = setInterval(() => forceTick((n) => n + 1), 1000)
+    return () => clearInterval(id)
+  }, [sleepUntil])
+
+  const remaining = sleepUntil ? Math.max(0, Math.ceil((sleepUntil - Date.now()) / 60000)) : 0
+  const menu: MenuItem[] = [
+    { label: 'Sleep timer', heading: true },
+    ...SLEEP_OPTIONS.map((o): MenuItem => ({ label: o.label, checked: o.spec === 'track' ? sleepTrackEnd : false, onClick: () => setSleep(o.spec) })),
+    ...(active ? [{ separator: true } as MenuItem, { label: 'Turn off', onClick: () => setSleep(null) } as MenuItem] : [])
+  ]
+  return (
+    <button
+      className={cx('icon-btn pb-sleep', active && 'active')}
+      title={active ? (sleepTrackEnd ? 'Sleep: at end of track' : `Sleep in ${remaining} min`) : 'Sleep timer'}
+      onClick={(e) => openMenuAt(e.currentTarget, menu)}
+    >
+      <Moon size={17} />
+      {sleepUntil !== null && remaining > 0 && <span className="pb-sleep-badge">{remaining}</span>}
+    </button>
   )
 }
 
@@ -168,6 +226,8 @@ export function PlayerBar(): ReactNode {
       </div>
 
       <div className="pb-right">
+        <SpeedButton />
+        <SleepButton />
         <button
           className={cx('icon-btn', autoplay && 'active')}
           title={autoplay ? 'Autoplay is on: similar songs keep playing when the queue ends' : 'Autoplay is off'}
