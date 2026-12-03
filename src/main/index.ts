@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray, type IpcMainInvokeEvent } from 'electron'
 import { promises as fs } from 'fs'
 import { join } from 'path'
 import { randomInt } from 'crypto'
@@ -122,6 +122,16 @@ function createWindow(): void {
     return { action: 'deny' }
   })
   win.webContents.on('will-navigate', (event) => event.preventDefault())
+
+  // Let the app capture the system audio output (for the visualizer): grant getDisplayMedia
+  // with loopback audio. The renderer keeps only the audio track and reads it with an
+  // AnalyserNode, so this is read-only and works regardless of how YouTube protects its stream.
+  win.webContents.session.setDisplayMediaRequestHandler((_request, callback) => {
+    desktopCapturer
+      .getSources({ types: ['screen'] })
+      .then((sources) => callback(sources[0] ? { video: sources[0], audio: 'loopback' } : {}))
+      .catch(() => callback({}))
+  })
 
   player = new PlayerHost(win, send, { muted: MUTED })
   const host = player

@@ -85,7 +85,7 @@ export function Visualizer(): ReactNode {
   const track = item?.track
 
   useEffect(() => {
-    startSpectrum()
+    void startSpectrum()
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') closeVisual()
     }
