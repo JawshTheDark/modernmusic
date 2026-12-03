@@ -1,0 +1,40 @@
+appId: com.modernmusic.app
+productName: Modern Music
+copyright: Copyright © 2026
+
+directories:
+  output: dist
+  buildResources: build
+
+# The main and renderer are fully bundled by electron-vite, so the packaged app only needs
+# the build output — no node_modules.
+files:
+  - out/**/*
+  - package.json
+
+# The companion browser extension ships alongside the app so it can be loaded unpacked. It
+# lands in resources/extension, which the app opens from its "Connect your browser" screen.
+extraResources:
+  - from: extension
+    to: extension
+
+win:
+  target:
+    - nsis
+    - portable
+  icon: build/icon.ico
+  artifactName: ${productName}-${version}-${arch}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Modern Music
+
+portable:
+  artifactName: ${productName}-${version}-portable.${ext}
+
+# No native modules to rebuild.
+npmRebuild: false
