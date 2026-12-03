@@ -2,7 +2,7 @@
 // actions, or fall through to a YouTube search — all from the keyboard.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, BarChart3, Download, FolderPlus, History, Home, Library, ListMusic, Play, Plus, Repeat, Search, Shuffle, SkipBack, SkipForward, Sparkles, Upload } from 'lucide-react'
+import { ArrowLeftRight, AudioLines, BarChart3, Download, FolderPlus, History, Home, Library, ListMusic, Play, Plus, Repeat, Search, Shuffle, SkipBack, SkipForward, Sparkles, Upload } from 'lucide-react'
 import { newPlaylistFrom } from '../lib/actions'
 import { exportBackup, importBackup } from '../lib/backup'
 import { openCompare } from './PlaylistCompare'
@@ -10,7 +10,7 @@ import { cx } from '../lib/util'
 import { LIKED, useLibrary } from '../state/library'
 import { addFolder, useMeta } from '../state/meta'
 import { cycleRepeat, next, prev, toggle, toggleShuffle } from '../state/player'
-import { closePalette, navigate, toggleQueue, useUI, type Route } from '../state/ui'
+import { closePalette, navigate, openVisual, toggleQueue, useUI, type Route } from '../state/ui'
 import { openSmartEditor } from '../views/Local'
 import { askText } from './Dialogs'
 
@@ -53,6 +53,7 @@ export function CommandPalette(): ReactNode {
       { id: 'shuffle', title: 'Toggle shuffle', icon: <Shuffle size={16} />, run: act(toggleShuffle) },
       { id: 'repeat', title: 'Cycle repeat', icon: <Repeat size={16} />, run: act(cycleRepeat) },
       { id: 'queue', title: 'Toggle the queue', icon: <ListMusic size={16} />, run: act(toggleQueue) },
+      { id: 'visual', title: 'Open visualizer', icon: <AudioLines size={16} />, run: act(openVisual) },
       { id: 'newpl', title: 'New playlist…', icon: <Plus size={16} />, run: act(() => void newPlaylistFrom([])) },
       { id: 'newsmart', title: 'New smart playlist…', icon: <Sparkles size={16} />, run: act(() => openSmartEditor()) },
       { id: 'compare', title: 'Compare playlists…', icon: <ArrowLeftRight size={16} />, run: act(() => openCompare()) },

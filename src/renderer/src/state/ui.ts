@@ -43,6 +43,7 @@ interface UIState {
   queueOpen: boolean
   webVisible: boolean
   paletteOpen: boolean
+  visualOpen: boolean
   toasts: Toast[]
   menu: { x: number; y: number; items: MenuItem[] } | null
   modal: ReactNode | null
@@ -55,6 +56,7 @@ export const useUI = create<UIState>(() => ({
   queueOpen: true,
   webVisible: false,
   paletteOpen: false,
+  visualOpen: false,
   toasts: [],
   menu: null,
   modal: null
@@ -112,3 +114,5 @@ export const closeModal = (): void => useUI.setState({ modal: null })
 export const toggleQueue = (): void => useUI.setState((s) => ({ queueOpen: !s.queueOpen }))
 export const togglePalette = (): void => useUI.setState((s) => ({ paletteOpen: !s.paletteOpen, menu: null }))
 export const closePalette = (): void => useUI.setState({ paletteOpen: false })
+export const openVisual = (): void => useUI.setState({ visualOpen: true, menu: null })
+export const closeVisual = (): void => useUI.setState({ visualOpen: false })

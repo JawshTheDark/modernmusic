@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
+  AudioLines,
   ChevronsRight,
   Gauge,
   Heart,
@@ -46,7 +47,7 @@ import {
   toggleShuffle,
   usePlayer
 } from '../state/player'
-import { navigate, openMenu, openMenuAt, toggleQueue, useUI, type MenuItem } from '../state/ui'
+import { navigate, openMenu, openMenuAt, openVisual, toggleQueue, useUI, type MenuItem } from '../state/ui'
 import { Art } from './Basics'
 import { askText } from './Dialogs'
 
@@ -233,6 +234,9 @@ export function PlayerBar(): ReactNode {
       </div>
 
       <div className="pb-right">
+        <button className="icon-btn" title="Visualizer" aria-label="Visualizer" onClick={openVisual}>
+          <AudioLines size={18} />
+        </button>
         <SpeedButton />
         <SleepButton />
         <button

@@ -6,6 +6,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { askConfirm } from './components/Dialogs'
 import { PlayerBar, QueuePanel } from './components/Player'
 import { Sidebar } from './components/Sidebar'
+import { Visualizer } from './components/Visualizer'
 import { yt } from './lib/api'
 import { cx, thumb } from './lib/util'
 import { exportBackup, importBackup } from './lib/backup'
@@ -412,6 +413,7 @@ export function App(): ReactNode {
   const queueOpen = useUI((s) => s.queueOpen)
   const webVisible = useUI((s) => s.webVisible)
   const paletteOpen = useUI((s) => s.paletteOpen)
+  const visualOpen = useUI((s) => s.visualOpen)
   const modal = useUI((s) => s.modal)
 
   useEffect(() => {
@@ -473,6 +475,7 @@ export function App(): ReactNode {
       <ContextMenu />
       <Toasts />
       {paletteOpen && <CommandPalette />}
+      {visualOpen && <Visualizer />}
       {modal}
     </div>
   )
