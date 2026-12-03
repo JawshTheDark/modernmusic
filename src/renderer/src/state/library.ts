@@ -485,6 +485,35 @@ export async function deletePlaylist(id: string): Promise<void> {
   }
 }
 
+/** Send YouTube the real "Remove from library" for a saved playlist, album or mix. */
+export async function removeFromLibrary(id: string): Promise<void> {
+  const title = titleOf(id)
+  const ok = await askConfirm({
+    title: `Remove “${title}” from your library?`,
+    body: 'This asks YouTube to remove it from your account, on every device. Auto-generated mixes can come back if YouTube keeps recommending them.',
+    confirm: 'Remove from library',
+    danger: true
+  })
+  if (!ok) return
+  try {
+    await yt.removeFromLibrary(id)
+    set((s) => {
+      const details = { ...s.details }
+      delete details[id]
+      return { playlists: s.playlists.filter((p) => p.id !== id), details }
+    })
+    const meta = useMeta.getState()
+    const placement = { ...meta.placement }
+    delete placement['pl:' + id]
+    useMeta.setState({ placement, hidden: meta.hidden.filter((x) => x !== id) })
+    const route = useUI.getState().route
+    if (route.name === 'playlist' && route.id === id) navigate({ name: 'library' })
+    toast(`Removed “${title}” from your library`)
+  } catch (err) {
+    toast('Could not remove it from YouTube: ' + errText(err), { kind: 'error' })
+  }
+}
+
 export async function editPlaylist(id: string, patch: { title?: string; description?: string }): Promise<void> {
   const detail = get().details[id]
   try {

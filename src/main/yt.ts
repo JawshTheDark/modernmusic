@@ -540,6 +540,12 @@ export function createYt(transport: Transport): YtApi {
       await api(liked ? 'like/like' : 'like/removelike', { target: { videoId } })
     },
 
+    /** Remove a saved playlist, album or mix from the library (the "Remove from library"
+     *  action): clears the library "like" that keeps it saved on the account. */
+    async removeFromLibrary(playlistId: string): Promise<void> {
+      await api('like/removelike', { target: { playlistId: stripVL(playlistId) } })
+    },
+
     async playlistAdd(id: string, videoIds: string[]): Promise<AddResult[]> {
       const added: AddResult[] = []
       for (const part of chunks(videoIds, 50)) {

@@ -29,7 +29,7 @@ import type { Card, PlaylistSummary } from '../../../shared/types'
 import { folderSubmenu, newPlaylistFrom, playCard } from '../lib/actions'
 import { endDrag, getDrag, startDrag } from '../lib/dnd'
 import { cx } from '../lib/util'
-import { addToPlaylist, deletePlaylist, editPlaylist, LIKED, loadPlaylist, refreshLibrary, useLibrary } from '../state/library'
+import { addToPlaylist, deletePlaylist, editPlaylist, LIKED, loadPlaylist, refreshLibrary, removeFromLibrary, useLibrary } from '../state/library'
 import {
   addFolder,
   deleteFolder,
@@ -99,16 +99,17 @@ function PlaylistRow(props: { playlist: PlaylistSummary }): ReactNode {
         { label: 'Delete playlist', icon: <Trash2 size={I} />, danger: true, onClick: () => void deletePlaylist(p.id) }
       )
     } else if (!liked) {
-      // Mixes and playlists you don't own can't be deleted — hide them from this app instead.
+      // Playlists you don't own (saved playlists, auto-generated mixes): send YouTube the real
+      // "Remove from library", plus a local hide for mixes YouTube keeps re-recommending.
       items.push(
         { separator: true },
+        { label: 'Remove from library', icon: <Trash2 size={I} />, danger: true, onClick: () => void removeFromLibrary(p.id) },
         {
-          label: 'Remove from library',
+          label: 'Hide from this app',
           icon: <EyeOff size={I} />,
-          danger: true,
           onClick: () => {
             hidePlaylist(p.id)
-            toast(`Removed “${p.title}”`, { action: { label: 'Undo', run: () => unhidePlaylist(p.id) } })
+            toast(`Hidden “${p.title}”`, { action: { label: 'Undo', run: () => unhidePlaylist(p.id) } })
           }
         }
       )

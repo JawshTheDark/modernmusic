@@ -138,6 +138,7 @@ export interface YtApi {
   playlistCreate(title: string, description: string, privacy: Privacy, videoIds: string[]): Promise<string>
   playlistDelete(id: string): Promise<void>
   playlistEdit(id: string, patch: { title?: string; description?: string; privacy?: Privacy }): Promise<void>
+  removeFromLibrary(playlistId: string): Promise<void>
 }
 
 export interface NowPlayingMeta {
