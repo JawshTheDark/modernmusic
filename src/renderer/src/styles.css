@@ -1240,6 +1240,72 @@ textarea.input {
   scroll-snap-align: start;
 }
 
+.shelf-wrap {
+  position: relative;
+}
+
+.shelf-arrow {
+  position: absolute;
+  top: 38%;
+  transform: translateY(-50%);
+  z-index: 3;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--text);
+  background: rgba(20, 20, 26, 0.86);
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s, transform 0.1s;
+}
+
+.shelf-wrap:hover .shelf-arrow {
+  opacity: 1;
+}
+
+.shelf-arrow:hover {
+  background: rgba(42, 42, 52, 0.95);
+}
+
+.shelf-arrow:active {
+  transform: translateY(-50%) scale(0.94);
+}
+
+.shelf-arrow.left {
+  left: -6px;
+}
+
+.shelf-arrow.right {
+  right: -6px;
+}
+
+.q-collapse {
+  margin-left: 2px;
+}
+
+.side-hidden {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.side-hidden:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));

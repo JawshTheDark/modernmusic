@@ -1,5 +1,5 @@
 import { createContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, Check, ChevronRight, LoaderCircle, Music2, Play, X } from 'lucide-react'
+import { AlertCircle, Check, ChevronLeft, ChevronRight, LoaderCircle, Music2, Play, X } from 'lucide-react'
 import type { Card, Shelf } from '../../../shared/types'
 import { cardMenu, openCard, playCard } from '../lib/actions'
 import { cx, thumb } from '../lib/util'
@@ -85,13 +85,55 @@ export function CardTile(props: { card: Card }): ReactNode {
 }
 
 export function ShelfRow(props: { shelf: Shelf }): ReactNode {
+  const row = useRef<HTMLDivElement>(null)
+  const [edges, setEdges] = useState({ left: false, right: false })
+
+  const update = (): void => {
+    const el = row.current
+    if (!el) return
+    const left = el.scrollLeft > 4
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4
+    setEdges((e) => (e.left === left && e.right === right ? e : { left, right }))
+  }
+
+  useEffect(() => {
+    const el = row.current
+    if (!el) return
+    update()
+    el.addEventListener('scroll', update, { passive: true })
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => {
+      el.removeEventListener('scroll', update)
+      ro.disconnect()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.shelf.items])
+
+  const scroll = (dir: number): void => {
+    const el = row.current
+    if (el) el.scrollBy({ left: dir * Math.max(240, el.clientWidth * 0.8), behavior: 'smooth' })
+  }
+
   return (
     <section className="shelf">
       <h2>{props.shelf.title}</h2>
-      <div className="shelf-row">
-        {props.shelf.items.map((card) => (
-          <CardTile key={card.kind + card.id} card={card} />
-        ))}
+      <div className="shelf-wrap">
+        {edges.left && (
+          <button className="shelf-arrow left" aria-label="Scroll left" onClick={() => scroll(-1)}>
+            <ChevronLeft size={22} />
+          </button>
+        )}
+        <div className="shelf-row" ref={row}>
+          {props.shelf.items.map((card) => (
+            <CardTile key={card.kind + card.id} card={card} />
+          ))}
+        </div>
+        {edges.right && (
+          <button className="shelf-arrow right" aria-label="Scroll right" onClick={() => scroll(1)}>
+            <ChevronRight size={22} />
+          </button>
+        )}
       </div>
     </section>
   )

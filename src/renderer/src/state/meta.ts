@@ -59,9 +59,11 @@ interface MetaState {
   stats: Record<string, Stat>
   /** tracks the app has tagged or played, so they can be shown without a playlist around them */
   known: Record<string, Track>
+  /** ids of library playlists/mixes the user has hidden from this app's view */
+  hidden: string[]
 }
 
-const initial: MetaState = { folders: [], placement: {}, tags: [], trackTags: {}, smart: [], stats: {}, known: {} }
+const initial: MetaState = { folders: [], placement: {}, tags: [], trackTags: {}, smart: [], stats: {}, known: {}, hidden: [] }
 
 export const useMeta = create<MetaState>(() => initial)
 const set = useMeta.setState
@@ -176,4 +178,16 @@ export function deleteSmart(id: string): void {
   const placement = { ...get().placement }
   delete placement['smart:' + id]
   set({ smart: get().smart.filter((s) => s.id !== id), placement })
+}
+
+// ---- hidden playlists / mixes ----
+
+/** Hide a library playlist or auto-generated mix from this app (kept on YouTube). */
+export function hidePlaylist(id: string): void {
+  if (get().hidden.includes(id)) return
+  set({ hidden: [...get().hidden, id] })
+}
+
+export function unhidePlaylist(id: string): void {
+  set({ hidden: get().hidden.filter((x) => x !== id) })
 }

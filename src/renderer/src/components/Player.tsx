@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
+  ChevronsRight,
   Heart,
   Infinity as InfinityIcon,
   ListMusic,
@@ -250,6 +251,9 @@ export function QueuePanel(): ReactNode {
           </button>
           <button className="icon-btn small" title="Clear everything after this song" disabled={upcoming <= 0} onClick={clearUpcoming}>
             <Trash2 size={16} />
+          </button>
+          <button className="icon-btn small q-collapse" title="Collapse queue" aria-label="Collapse queue" onClick={toggleQueue}>
+            <ChevronsRight size={16} />
           </button>
         </div>
       </div>

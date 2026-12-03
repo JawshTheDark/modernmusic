@@ -18,7 +18,9 @@ const trackCard = (t: Track): Card => ({ kind: 'track', id: t.videoId, title: t.
 
 export function HomeView(): ReactNode {
   const accountName = useLibrary((s) => s.account?.name)
-  const playlists = useLibrary((s) => s.playlists)
+  const allPlaylists = useLibrary((s) => s.playlists)
+  const hidden = useMeta((s) => s.hidden)
+  const playlists = useMemo(() => allPlaylists.filter((p) => !hidden.includes(p.id)), [allPlaylists, hidden])
   const stats = useMeta((s) => s.stats)
   const known = useMeta((s) => s.known)
   const { data: shelves, error, loading } = useAsync(() => yt.home(), [accountName])
@@ -155,9 +157,11 @@ export function LibraryView(): ReactNode {
   const details = useLibrary((s) => s.details)
   const signedIn = useLibrary((s) => !!s.account?.signedIn)
   const smart = useMeta((s) => s.smart)
+  const hidden = useMeta((s) => s.hidden)
   const [filter, setFilter] = useState('')
   const q = filter.trim().toLowerCase()
-  const shownPlaylists = playlists.filter((p) => !q || p.title.toLowerCase().includes(q))
+  const hiddenSet = new Set(hidden)
+  const shownPlaylists = playlists.filter((p) => !hiddenSet.has(p.id) && (!q || p.title.toLowerCase().includes(q)))
   const shownSmart = smart.filter((s) => !q || s.name.toLowerCase().includes(q))
 
   return (

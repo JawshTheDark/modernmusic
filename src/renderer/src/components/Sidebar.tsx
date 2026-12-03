@@ -2,6 +2,8 @@ import { useState, type ReactNode } from 'react'
 import {
   ChevronDown,
   ChevronRight,
+  Eye,
+  EyeOff,
   Folder as FolderIcon,
   FolderInput,
   FolderPlus,
@@ -32,16 +34,18 @@ import {
   deleteFolder,
   deleteSmart,
   deleteTag,
+  hidePlaylist,
   place,
   renameFolder,
   TAG_COLORS,
   toggleFolder,
+  unhidePlaylist,
   updateTag,
   useMeta,
   type Folder,
   type SmartPlaylist
 } from '../state/meta'
-import { navigate, openMenu, openMenuAt, useUI, type MenuItem, type Route } from '../state/ui'
+import { navigate, openMenu, openMenuAt, toast, useUI, type MenuItem, type Route } from '../state/ui'
 import { openSmartEditor } from '../views/Local'
 import { Art } from './Basics'
 import { askConfirm, askText } from './Dialogs'
@@ -80,7 +84,7 @@ function PlaylistRow(props: { playlist: PlaylistSummary }): ReactNode {
       { label: 'Move to folder', icon: <FolderInput size={I} />, children: folderSubmenu(key) },
       { label: 'Refresh from YouTube', icon: <RefreshCw size={I} />, onClick: () => void loadPlaylist(p.id, true) }
     ]
-    if (editable && !liked) {
+    if (!liked && editable) {
       items.push(
         {
           label: 'Rename…',
@@ -92,6 +96,20 @@ function PlaylistRow(props: { playlist: PlaylistSummary }): ReactNode {
         },
         { separator: true },
         { label: 'Delete playlist', icon: <Trash2 size={I} />, danger: true, onClick: () => void deletePlaylist(p.id) }
+      )
+    } else if (!liked) {
+      // Mixes and playlists you don't own can't be deleted — hide them from this app instead.
+      items.push(
+        { separator: true },
+        {
+          label: 'Remove from library',
+          icon: <EyeOff size={I} />,
+          danger: true,
+          onClick: () => {
+            hidePlaylist(p.id)
+            toast(`Removed “${p.title}”`, { action: { label: 'Undo', run: () => unhidePlaylist(p.id) } })
+          }
+        }
       )
     }
     return items
@@ -248,6 +266,7 @@ export function Sidebar(): ReactNode {
   const folders = useMeta((s) => s.folders)
   const placement = useMeta((s) => s.placement)
   const smart = useMeta((s) => s.smart)
+  const hidden = useMeta((s) => s.hidden)
   const tags = useMeta((s) => s.tags)
   const trackTags = useMeta((s) => s.trackTags)
   const tagRoute = useUI((s) => (s.route.name === 'tag' ? s.route.id : null))
@@ -255,8 +274,10 @@ export function Sidebar(): ReactNode {
   const loose = useFolderDrop(null)
 
   const q = filter.trim().toLowerCase()
-  const visiblePlaylists = playlists.filter((p) => !q || p.title.toLowerCase().includes(q))
+  const hiddenSet = new Set(hidden)
+  const visiblePlaylists = playlists.filter((p) => !hiddenSet.has(p.id) && (!q || p.title.toLowerCase().includes(q)))
   const visibleSmart = smart.filter((s) => !q || s.name.toLowerCase().includes(q))
+  const hiddenPlaylists = hidden.map((id) => playlists.find((p) => p.id === id)).filter((p): p is PlaylistSummary => !!p)
   const folderIds = new Set(folders.map((f) => f.id))
   const inFolder = (key: string): string | null => (placement[key] && folderIds.has(placement[key]) ? placement[key] : null)
   const liked = visiblePlaylists.find((p) => p.id === LIKED)
@@ -318,6 +339,22 @@ export function Sidebar(): ReactNode {
           {rowsFor(null)}
           {playlists.length === 0 && smart.length === 0 && <div className="side-empty">{signedIn ? 'No playlists yet.' : 'Sign in to see your playlists.'}</div>}
         </div>
+
+        {hiddenPlaylists.length > 0 && (
+          <button
+            className="side-hidden"
+            onClick={(e) =>
+              openMenuAt(e.currentTarget, [
+                { label: 'Hidden from this app', heading: true },
+                ...hiddenPlaylists.map((p): MenuItem => ({ label: p.title, icon: <Eye size={I} />, onClick: () => unhidePlaylist(p.id) })),
+                { separator: true },
+                { label: 'Show all', icon: <Eye size={I} />, onClick: () => hiddenPlaylists.forEach((p) => unhidePlaylist(p.id)) }
+              ])
+            }
+          >
+            <EyeOff size={13} /> Show hidden ({hiddenPlaylists.length})
+          </button>
+        )}
 
         {tags.length > 0 && (
           <>
