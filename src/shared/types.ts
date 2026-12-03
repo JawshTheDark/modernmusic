@@ -196,6 +196,7 @@ export interface Bridge {
   player(command: string, ...args: unknown[]): Promise<unknown>
   auth(command: string, ...args: unknown[]): Promise<unknown>
   link(command: string, ...args: unknown[]): Promise<unknown>
+  backup(command: 'export' | 'import', data?: unknown): Promise<unknown>
   readStore(name: StoreName): Promise<unknown>
   writeStore(name: StoreName, data: unknown): Promise<void>
   info(): Promise<AppInfo>

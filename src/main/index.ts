@@ -1,4 +1,5 @@
-import { app, BrowserWindow, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { promises as fs } from 'fs'
 import { join } from 'path'
 import { randomInt } from 'crypto'
 import { PlayerHost, chromeUserAgent } from './player'
@@ -175,6 +176,31 @@ function registerIpc(): void {
       default:
         throw new Error('Unknown link command: ' + command)
     }
+  })
+
+  ipcMain.handle('backup', async (event, command: string, payload?: unknown): Promise<unknown> => {
+    fromApp(event)
+    if (!win) throw new Error('No window')
+    if (command === 'export') {
+      const res = await dialog.showSaveDialog(win, {
+        title: 'Back up Modern Music',
+        defaultPath: `modern-music-backup-${new Date().toISOString().slice(0, 10)}.json`,
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      })
+      if (res.canceled || !res.filePath) return { ok: false }
+      await fs.writeFile(res.filePath, JSON.stringify(payload ?? {}, null, 2), 'utf8')
+      return { ok: true, path: res.filePath }
+    }
+    if (command === 'import') {
+      const res = await dialog.showOpenDialog(win, {
+        title: 'Restore a Modern Music backup',
+        properties: ['openFile'],
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+      })
+      if (res.canceled || res.filePaths.length === 0) return null
+      return JSON.parse(await fs.readFile(res.filePaths[0], 'utf8'))
+    }
+    throw new Error('Unknown backup command: ' + command)
   })
 
   ipcMain.handle('store:read', (event, name: string) => {

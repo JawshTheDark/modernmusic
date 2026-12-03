@@ -8,6 +8,7 @@ const bridge: Bridge = {
   player: (command, ...args) => ipcRenderer.invoke('player', command, args),
   auth: (command, ...args) => ipcRenderer.invoke('auth', command, args),
   link: (command, ...args) => ipcRenderer.invoke('link', command, args),
+  backup: (command, data) => ipcRenderer.invoke('backup', command, data),
   readStore: (name) => ipcRenderer.invoke('store:read', name),
   writeStore: (name, data) => ipcRenderer.invoke('store:write', name, data),
   info: () => ipcRenderer.invoke('app:info'),

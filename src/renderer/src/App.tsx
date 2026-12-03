@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, User, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, Upload, User, X } from 'lucide-react'
 import type { AppEvent, LinkInfo } from '../../shared/types'
 import { ContextMenu, ScrollContext, Spinner, Toasts } from './components/Basics'
 import { askConfirm } from './components/Dialogs'
@@ -7,6 +7,7 @@ import { PlayerBar, QueuePanel } from './components/Player'
 import { Sidebar } from './components/Sidebar'
 import { yt } from './lib/api'
 import { cx, thumb } from './lib/util'
+import { exportBackup, importBackup } from './lib/backup'
 import { browseSignedOut, continueWithoutPremium, hydrateLibrary, onPageReady, refreshLibrary, showLink, signOut, useLibrary } from './state/library'
 import { hydrateMeta } from './state/meta'
 import { handlePlayerEvent, hydratePlayer, next, prev, toggle, usePlayer } from './state/player'
@@ -151,12 +152,18 @@ function SearchBox(): ReactNode {
 
 function AccountButton(): ReactNode {
   const account = useLibrary((s) => s.account)
+  const dataItems: MenuItem[] = [
+    { label: 'Back up to a file…', icon: <Download size={15} />, onClick: () => void exportBackup() },
+    { label: 'Restore from a file…', icon: <Upload size={15} />, onClick: () => void importBackup() }
+  ]
   const menu = (): MenuItem[] => {
-    if (!account?.signedIn) return [{ label: 'Connect your browser', icon: <Link2 size={15} />, onClick: showLink }]
+    if (!account?.signedIn) return [{ label: 'Connect your browser', icon: <Link2 size={15} />, onClick: showLink }, { separator: true }, ...dataItems]
     return [
       { label: account.name ?? 'Signed in', heading: true },
       { label: 'Open YouTube Music', icon: <ExternalLink size={15} />, hint: 'settings, account', onClick: () => void window.api.auth('showWeb') },
       { label: 'Refresh library', icon: <RefreshCw size={15} />, onClick: () => void refreshLibrary(true) },
+      { separator: true },
+      ...dataItems,
       { separator: true },
       {
         label: 'Disconnect',
