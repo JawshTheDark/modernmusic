@@ -1551,23 +1551,42 @@ textarea.input {
   z-index: 2;
 }
 
-.visual-styles {
+.visual-bar {
   position: absolute;
-  top: 14px;
+  bottom: 26px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
-  gap: 6px;
-  padding: 4px;
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(10px);
-  z-index: 2;
+  align-items: center;
+  gap: 4px;
+  padding: 7px;
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  z-index: 3;
+}
+
+.visual-style {
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
 }
 
 .visual-style.active {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.visual-center.compact {
+  transform: translateY(-3%);
+}
+
+.visual-center.compact .visual-art {
+  width: min(26vh, 196px);
+  height: min(26vh, 196px);
+  margin-bottom: 16px;
 }
 
 .visual-live {
