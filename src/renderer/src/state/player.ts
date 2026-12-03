@@ -407,7 +407,8 @@ export function handlePlayerEvent(event: AppEvent): void {
     }
     case 'media': {
       if (event.action === 'next') next()
-      else prev()
+      else if (event.action === 'prev') prev()
+      else toggle()
       return
     }
     case 'web':

@@ -154,7 +154,7 @@ export type AppEvent =
   | { type: 'tick'; state: number; time: number; duration: number; loaded: number; ad: boolean; videoId?: string }
   | { type: 'ended'; videoId?: string }
   | { type: 'error'; code: number; videoId?: string }
-  | { type: 'media'; action: 'next' | 'prev' }
+  | { type: 'media'; action: 'next' | 'prev' | 'playpause' }
   | { type: 'web'; visible: boolean }
   | { type: 'linked' }
 

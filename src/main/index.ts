@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, shell, Tray, type IpcMainInvokeEvent } from 'electron'
 import { promises as fs } from 'fs'
 import { join } from 'path'
 import { randomInt } from 'crypto'
@@ -25,6 +25,7 @@ let win: BrowserWindow | null = null
 let player: PlayerHost | null = null
 let yt: YtApi | null = null
 let link: LinkServer | null = null
+let tray: Tray | null = null
 
 const EVENT_TYPES = new Set(['state', 'tick', 'ended', 'error', 'media'])
 
@@ -35,6 +36,49 @@ function send(event: AppEvent): void {
 /** Where the companion extension's unpacked files live. */
 function extensionDir(): string {
   return app.isPackaged ? join(process.resourcesPath, 'extension') : join(app.getAppPath(), 'extension')
+}
+
+function iconPath(): string {
+  return app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(app.getAppPath(), 'build', 'icon.png')
+}
+
+function showWindow(): void {
+  if (!win) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
+
+function media(action: 'next' | 'prev' | 'playpause'): void {
+  send({ type: 'media', action })
+}
+
+/** A tray icon with transport controls, plus global media-key shortcuts that work when the
+ *  app is in the background. */
+function setupTrayAndShortcuts(): void {
+  try {
+    const img = nativeImage.createFromPath(iconPath()).resize({ width: 16, height: 16 })
+    tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img)
+    tray.setToolTip('Modern Music')
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: 'Show Modern Music', click: showWindow },
+        { type: 'separator' },
+        { label: 'Play / Pause', click: () => media('playpause') },
+        { label: 'Previous', click: () => media('prev') },
+        { label: 'Next', click: () => media('next') },
+        { type: 'separator' },
+        { label: 'Quit', click: () => app.quit() }
+      ])
+    )
+    tray.on('click', showWindow)
+    tray.on('double-click', showWindow)
+  } catch {
+    /* tray may be unavailable */
+  }
+  globalShortcut.register('MediaPlayPause', () => media('playpause'))
+  globalShortcut.register('MediaNextTrack', () => media('next'))
+  globalShortcut.register('MediaPreviousTrack', () => media('prev'))
 }
 
 /** A stable 6-digit pairing code, kept across launches so a configured extension keeps working. */
@@ -247,6 +291,12 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(() => {
     registerIpc()
     createWindow()
+    setupTrayAndShortcuts()
+  })
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll()
+    tray?.destroy()
+    tray = null
   })
   app.on('window-all-closed', () => app.quit())
 }

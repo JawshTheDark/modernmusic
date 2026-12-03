@@ -17,6 +17,8 @@ files:
 extraResources:
   - from: extension
     to: extension
+  - from: build/icon.png
+    to: icon.png
 
 win:
   target:
