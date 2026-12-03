@@ -14,7 +14,7 @@ import { handlePlayerEvent, hydratePlayer, next, prev, toggle, usePlayer } from 
 import { goBack, goForward, navigate, openMenuAt, toast, useUI, type MenuItem, type Route } from './state/ui'
 import { HomeView, LibraryView, SearchView } from './views/Browse'
 import { AlbumView, ArtistView, PlaylistView } from './views/Collection'
-import { RecentView, SmartView, TagView } from './views/Local'
+import { RecentView, SmartView, StatsView, TagView } from './views/Local'
 
 // ---------- start-up ----------
 
@@ -380,6 +380,8 @@ function RouteView(props: { route: Route }): ReactNode {
       return <LibraryView />
     case 'recent':
       return <RecentView />
+    case 'stats':
+      return <StatsView />
     case 'search':
       return <SearchView key={r.q} q={r.q} />
     case 'playlist':

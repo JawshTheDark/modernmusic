@@ -12,6 +12,7 @@ export type Route =
   | { name: 'smart'; id: string }
   | { name: 'tag'; id: string }
   | { name: 'recent' }
+  | { name: 'stats' }
 
 export interface MenuItem {
   label?: string

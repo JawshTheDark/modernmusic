@@ -19,7 +19,7 @@ import {
   X
 } from 'lucide-react'
 import type { Track } from '../../../shared/types'
-import { Notice } from '../components/Basics'
+import { Art, Notice } from '../components/Basics'
 import { askConfirm, askText, Modal } from '../components/Dialogs'
 import { TrackList } from '../components/TrackList'
 import { folderSubmenu, playlistSubmenu } from '../lib/actions'
@@ -27,7 +27,7 @@ import { errText, yt } from '../lib/api'
 import { buildIndex, describe, evaluate, fieldDef, FIELDS, opDef, type LibraryIndex, type RuleContext } from '../lib/smart'
 import { artistNames, cx, fmtTotal, plural, uid } from '../lib/util'
 import { createPlaylist, loadPlaylist, useLibrary } from '../state/library'
-import { deleteSmart, deleteTag, saveSmart, TAG_COLORS, updateTag, useMeta, type Rule, type RuleField, type SmartPlaylist, type SmartSort } from '../state/meta'
+import { deleteSmart, deleteTag, saveSmart, TAG_COLORS, updateTag, useMeta, type Rule, type RuleField, type SmartPlaylist, type SmartSort, type Stat } from '../state/meta'
 import { addToQueue, playNext } from '../state/player'
 import { closeModal, navigate, openMenuAt, openModal, toast, type MenuItem } from '../state/ui'
 import { Hero, PlayButtons } from './Collection'
@@ -456,6 +456,89 @@ export function RecentView(): ReactNode {
         <PlayButtons tracks={tracks} />
       </Hero>
       {tracks.length === 0 ? <div className="empty">Songs you play in this app show up here.</div> : <TrackList tracks={tracks} />}
+    </div>
+  )
+}
+
+// ---------- listening stats ----------
+
+export function StatsView(): ReactNode {
+  const stats = useMeta((s) => s.stats)
+  const known = useMeta((s) => s.known)
+
+  const data = useMemo(() => {
+    const entries = Object.entries(stats)
+      .map(([videoId, st]) => ({ st, track: known[videoId] }))
+      .filter((e): e is { st: Stat; track: Track } => !!e.track)
+    const totalPlays = entries.reduce((n, e) => n + e.st.plays, 0)
+    const estSeconds = entries.reduce((n, e) => n + e.st.plays * (e.track.duration ?? 0), 0)
+    const topTracks = [...entries].sort((a, b) => b.st.plays - a.st.plays).slice(0, 25).map((e) => e.track)
+    const artistMap = new Map<string, { name: string; id?: string; plays: number; thumb?: string }>()
+    for (const e of entries) {
+      const artists = e.track.artists.length ? e.track.artists : [{ name: 'Unknown artist' }]
+      for (const a of artists) {
+        const key = a.id ?? a.name.toLowerCase()
+        const cur = artistMap.get(key) ?? { name: a.name, id: a.id, plays: 0, thumb: e.track.thumb }
+        cur.plays += e.st.plays
+        if (!cur.thumb) cur.thumb = e.track.thumb
+        artistMap.set(key, cur)
+      }
+    }
+    const topArtists = [...artistMap.values()].sort((a, b) => b.plays - a.plays).slice(0, 8)
+    return { count: entries.length, totalPlays, estSeconds, topTracks, topArtists }
+  }, [stats, known])
+
+  if (data.count === 0) {
+    return (
+      <div className="view">
+        <h1 className="page-title">Listening stats</h1>
+        <div className="empty">Play some songs in the app and your stats build up here.</div>
+      </div>
+    )
+  }
+
+  const maxArtist = data.topArtists[0]?.plays || 1
+  return (
+    <div className="view">
+      <h1 className="page-title">Listening stats</h1>
+      <p className="stats-note">Counted from what you’ve played in Modern Music.</p>
+      <div className="stat-tiles">
+        <div className="stat-tile">
+          <div className="stat-num">{data.totalPlays.toLocaleString()}</div>
+          <div className="stat-label">plays</div>
+        </div>
+        <div className="stat-tile">
+          <div className="stat-num">{data.count.toLocaleString()}</div>
+          <div className="stat-label">unique songs</div>
+        </div>
+        <div className="stat-tile">
+          <div className="stat-num">{fmtTotal(data.estSeconds) || '0m'}</div>
+          <div className="stat-label">listening time (est.)</div>
+        </div>
+      </div>
+
+      {data.topArtists.length > 0 && (
+        <section className="shelf">
+          <h2>Top artists</h2>
+          <div className="stat-bars">
+            {data.topArtists.map((a) => (
+              <button key={a.name} className="stat-bar" disabled={!a.id} onClick={() => a.id && navigate({ name: 'artist', id: a.id })}>
+                <Art src={a.thumb} size={36} round />
+                <span className="stat-bar-name">{a.name}</span>
+                <span className="stat-bar-track">
+                  <span className="stat-bar-fill" style={{ width: `${(a.plays / maxArtist) * 100}%` }} />
+                </span>
+                <span className="stat-bar-count">{plural(a.plays, 'play')}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="shelf">
+        <h2>Most played</h2>
+        <TrackList tracks={data.topTracks} />
+      </section>
     </div>
   )
 }
