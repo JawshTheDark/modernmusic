@@ -17,6 +17,7 @@ import {
   Palette,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   Search,
   Shuffle,
@@ -26,7 +27,7 @@ import {
   Trash2
 } from 'lucide-react'
 import type { Card, PlaylistSummary } from '../../../shared/types'
-import { folderSubmenu, newPlaylistFrom, playCard } from '../lib/actions'
+import { folderSubmenu, mixFromCard, newPlaylistFrom, playCard } from '../lib/actions'
 import { endDrag, getDrag, startDrag } from '../lib/dnd'
 import { cx } from '../lib/util'
 import { addToPlaylist, deletePlaylist, editPlaylist, LIKED, loadPlaylist, refreshLibrary, removeFromLibrary, useLibrary } from '../state/library'
@@ -81,6 +82,7 @@ function PlaylistRow(props: { playlist: PlaylistSummary }): ReactNode {
       { label: 'Shuffle', icon: <Shuffle size={I} />, onClick: () => void playCard(asCard(p), 'shuffle') },
       { label: 'Play next', icon: <ListStart size={I} />, onClick: () => void playCard(asCard(p), 'next') },
       { label: 'Add to queue', icon: <ListEnd size={I} />, onClick: () => void playCard(asCard(p), 'queue') },
+      { label: 'Start a mix', icon: <Radio size={I} />, hint: 'radio', onClick: () => void mixFromCard(asCard(p)) },
       { separator: true },
       { label: 'Move to folder', icon: <FolderInput size={I} />, children: folderSubmenu(key) },
       { label: 'Refresh from YouTube', icon: <RefreshCw size={I} />, onClick: () => void loadPlaylist(p.id, true) }

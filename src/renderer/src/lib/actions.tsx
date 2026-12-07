@@ -12,6 +12,7 @@ import {
   Play,
   Plus,
   Radio,
+  Share2,
   Shuffle,
   Tag as TagIcon,
   Trash2,
@@ -21,9 +22,10 @@ import type { Card, Track } from '../../../shared/types'
 import { askText } from '../components/Dialogs'
 import { addToPlaylist, createPlaylist, editablePlaylists, LIKED, loadPlaylist, removeFromPlaylist, setLiked, useLibrary } from '../state/library'
 import { addTag, setTag, useMeta } from '../state/meta'
-import { addToQueue, playNext, playTracks, startRadio } from '../state/player'
+import { addToQueue, playNext, playTracks, startMix } from '../state/player'
 import { navigate, toast, type MenuItem } from '../state/ui'
 import { errText, yt } from './api'
+import { shareTrack } from './share'
 
 const I = 15
 
@@ -59,6 +61,15 @@ export function tagSubmenu(tracks: Track[]): MenuItem[] {
   return items
 }
 
+/** Copy a link a friend can open: on Spotify, on whatever app they use, or on YouTube Music. */
+export function shareSubmenu(track: Track): MenuItem[] {
+  return [
+    { label: 'Copy link for any app', icon: <Copy size={I} />, hint: 'song.link', onClick: () => void shareTrack(track, 'universal') },
+    { label: 'Copy Spotify link', icon: <Copy size={I} />, hint: 'search', onClick: () => void shareTrack(track, 'spotify') },
+    { label: 'Copy YouTube Music link', icon: <Copy size={I} />, onClick: () => void shareTrack(track, 'youtube') }
+  ]
+}
+
 export function trackMenu(tracks: Track[], ctx: { playlistId?: string; editable?: boolean } = {}): MenuItem[] {
   if (tracks.length === 0) return []
   const one = tracks.length === 1 ? tracks[0] : null
@@ -70,7 +81,11 @@ export function trackMenu(tracks: Track[], ctx: { playlistId?: string; editable?
     { label: 'Play next', icon: <ListStart size={I} />, onClick: () => playNext(tracks) },
     { label: 'Add to queue', icon: <ListEnd size={I} />, onClick: () => addToQueue(tracks) }
   )
-  if (one) items.push({ label: 'Start radio', icon: <Radio size={I} />, onClick: () => void startRadio(one) })
+  // A mix: one song seeds a radio; several seed a blend drawn from across the selection.
+  items.push(
+    { label: one ? 'Start radio' : 'Start a mix from these', icon: <Radio size={I} />, onClick: () => void startMix(tracks) },
+    { label: 'Add a mix to the queue', icon: <Radio size={I} />, onClick: () => void startMix(tracks, { append: true }) }
+  )
   items.push(
     { separator: true },
     { label: 'Add to playlist', icon: <ListPlus size={I} />, children: playlistSubmenu(tracks) },
@@ -87,14 +102,7 @@ export function trackMenu(tracks: Track[], ctx: { playlistId?: string; editable?
     if (album?.id || artist) items.push({ separator: true })
     if (album?.id) items.push({ label: 'Go to album', icon: <Disc3 size={I} />, onClick: () => navigate({ name: 'album', id: album.id as string }) })
     if (artist) items.push({ label: 'Go to artist', icon: <User size={I} />, onClick: () => navigate({ name: 'artist', id: artist.id as string }) })
-    items.push({
-      label: 'Copy link',
-      icon: <Copy size={I} />,
-      onClick: () => {
-        void navigator.clipboard.writeText('https://music.youtube.com/watch?v=' + one.videoId)
-        toast('Link copied')
-      }
-    })
+    items.push({ label: 'Share', icon: <Share2 size={I} />, children: shareSubmenu(one) })
   }
   if (ctx.playlistId && (ctx.editable || ctx.playlistId === LIKED)) {
     const id = ctx.playlistId
@@ -133,6 +141,15 @@ export async function playCard(card: Card, mode: 'play' | 'shuffle' | 'next' | '
   }
 }
 
+/** Start (or queue) a mix seeded from a playlist, album or artist. */
+export async function mixFromCard(card: Card, append = false): Promise<void> {
+  try {
+    await startMix(await tracksOfCard(card), { append })
+  } catch (err) {
+    toast(errText(err), { kind: 'error' })
+  }
+}
+
 export function openCard(card: Card): void {
   if (card.kind === 'album') navigate({ name: 'album', id: card.id })
   else if (card.kind === 'artist') navigate({ name: 'artist', id: card.id })
@@ -154,6 +171,8 @@ export function cardMenu(card: Card): MenuItem[] {
     { label: 'Shuffle', icon: <Shuffle size={I} />, onClick: () => void playCard(card, 'shuffle') },
     { label: 'Play next', icon: <ListStart size={I} />, onClick: () => void playCard(card, 'next') },
     { label: 'Add to queue', icon: <ListEnd size={I} />, onClick: () => void playCard(card, 'queue') },
+    { label: 'Start a mix', icon: <Radio size={I} />, hint: 'radio', onClick: () => void mixFromCard(card) },
+    { label: 'Add a mix to the queue', icon: <Radio size={I} />, onClick: () => void mixFromCard(card, true) },
     { separator: true },
     {
       label: card.kind === 'artist' ? 'Save top songs as playlist…' : 'Save as new playlist…',

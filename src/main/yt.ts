@@ -296,6 +296,40 @@ export function createYt(transport: Transport): YtApi {
     return res
   }
 
+  /** The "up next" queue YouTube builds for a song: the song itself, then its radio. */
+  const watchQueue = async (videoId: string): Promise<Track[]> => {
+    const res = await api('next', {
+      videoId,
+      playlistId: 'RDAMVM' + videoId,
+      isAudioOnly: true,
+      enablePersistentPlaylistPanel: true
+    })
+    // Each queue entry can carry a "counterpart": the music-video (or audio) twin of the same
+    // song. Collect only the primary renderers, or every such song would be listed twice.
+    const panels: J[] = []
+    const walk = (node: J): void => {
+      if (Array.isArray(node)) {
+        for (const item of node) walk(item)
+      } else if (node && typeof node === 'object') {
+        for (const k in node) {
+          if (k === 'counterpart') continue
+          if (k === 'playlistPanelVideoRenderer') panels.push(node[k])
+          else walk(node[k])
+        }
+      }
+    }
+    walk(res)
+    const tracks: Track[] = []
+    const seen = new Set<string>()
+    for (const v of panels) {
+      const t = parsePanelVideo(v)
+      if (!t || seen.has(t.videoId)) continue
+      seen.add(t.videoId)
+      tracks.push(t)
+    }
+    return tracks
+  }
+
   const chunks = <T>(list: T[], size: number): T[][] => {
     const out: T[][] = []
     for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
@@ -524,18 +558,13 @@ export function createYt(transport: Transport): YtApi {
     },
 
     async radio(videoId: string): Promise<Track[]> {
-      const res = await api('next', {
-        videoId,
-        playlistId: 'RDAMVM' + videoId,
-        isAudioOnly: true,
-        enablePersistentPlaylistPanel: true
-      })
-      const tracks: Track[] = []
-      for (const v of findAll(res, 'playlistPanelVideoRenderer')) {
-        const t = parsePanelVideo(v)
-        if (t && t.videoId !== videoId) tracks.push(t)
-      }
-      return tracks
+      return (await watchQueue(videoId)).filter((t) => t.videoId !== videoId)
+    },
+
+    /** Details of a single song from its id (used when opening a shared link). */
+    async track(videoId: string): Promise<Track | null> {
+      const queue = await watchQueue(videoId)
+      return queue.find((t) => t.videoId === videoId) ?? queue[0] ?? null
     },
 
     async like(videoId: string, liked: boolean): Promise<void> {

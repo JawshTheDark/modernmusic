@@ -4,10 +4,10 @@
 import { create } from 'zustand'
 import type { AppEvent, NowPlayingMeta, Track } from '../../../shared/types'
 import { errText, yt } from '../lib/api'
-import { artistNames, debounce, shuffled, thumb, uid } from '../lib/util'
+import { artistNames, debounce, shuffled, songKey, thumb, uid } from '../lib/util'
 import { recordPlay, remember } from './meta'
 import { setSpectrum, setWaveform } from '../lib/spectrum'
-import { toast, useUI } from './ui'
+import { dismissToast, toast, useUI } from './ui'
 
 export interface QueueItem {
   uid: string
@@ -154,16 +154,69 @@ export function insertAt(tracks: Track[], position: number): void {
   set({ queue, index: at <= s.index ? s.index + list.length : s.index })
 }
 
+/** Candidates that are not already queued — by video, or as the same song in another upload
+ *  (YouTube often has both an audio and a music-video version) — and not repeated among themselves. */
+function fresh(existing: QueueItem[], candidates: Track[]): Track[] {
+  const ids = new Set(existing.map((i) => i.track.videoId))
+  const songs = new Set(existing.map((i) => songKey(i.track)))
+  const out: Track[] = []
+  for (const t of candidates) {
+    const key = songKey(t)
+    if (ids.has(t.videoId) || songs.has(key)) continue
+    ids.add(t.videoId)
+    songs.add(key)
+    out.push(t)
+  }
+  return out
+}
+
 export async function startRadio(track: Track): Promise<void> {
   playTracks([track])
   try {
     const more = await yt.radio(track.videoId)
     const s = get()
     if (currentItem(s)?.track.videoId !== track.videoId) return
-    const have = new Set(s.queue.map((i) => i.track.videoId))
-    set({ queue: [...s.queue, ...toItems(more.filter((t) => !have.has(t.videoId)), true)] })
+    set({ queue: [...s.queue, ...toItems(fresh(s.queue, more), true)] })
   } catch (err) {
     toast('Could not build a radio: ' + errText(err), { kind: 'error' })
+  }
+}
+
+/** Build a mix in the queue. One seed behaves like a radio; several seeds (a selection, a
+ *  playlist, an album) are sampled and their radios interleaved, so the mix reflects the whole
+ *  set rather than one song. `append` adds the mix after what is already queued instead of
+ *  replacing it. */
+export async function startMix(seeds: Track[], options: { append?: boolean } = {}): Promise<void> {
+  const pool = playable(seeds)
+  if (pool.length === 0) {
+    toast('Nothing here to build a mix from', { kind: 'error' })
+    return
+  }
+  const append = !!options.append && get().queue.length > 0
+  if (!append && pool.length === 1) return startRadio(pool[0])
+  const picks = pool.length === 1 ? pool : shuffled(pool).slice(0, 4)
+  const first = picks[0]
+  if (!append) playTracks([first])
+  const progress = append ? toast('Building a mix…', { sticky: true }) : null
+  try {
+    const lists = await Promise.all(picks.map((t) => yt.radio(t.videoId).catch(() => [] as Track[])))
+    if (progress) dismissToast(progress)
+    const s = get()
+    if (!append && currentItem(s)?.track.videoId !== first.videoId) return
+    // Round-robin across the seeds' radios so no single seed dominates.
+    const interleaved: Track[] = append ? [...picks] : picks.slice(1)
+    const longest = lists.reduce((m, l) => Math.max(m, l.length), 0)
+    for (let i = 0; i < longest; i++) for (const list of lists) if (list[i]) interleaved.push(list[i])
+    const mixed = fresh(s.queue, interleaved).slice(0, 60)
+    if (mixed.length === 0) {
+      toast('Could not build a mix from that', { kind: 'error' })
+      return
+    }
+    set({ queue: [...s.queue, ...toItems(mixed, true)] })
+    toast(append ? `Added a ${mixed.length}-song mix to the queue` : `Mix ready — ${mixed.length} songs up next`)
+  } catch (err) {
+    if (progress) dismissToast(progress)
+    toast('Could not build a mix: ' + errText(err), { kind: 'error' })
   }
 }
 
@@ -175,10 +228,9 @@ async function extendWithRadio(): Promise<boolean> {
   try {
     const more = await yt.radio(seed.videoId)
     const s = get()
-    const have = new Set(s.queue.map((i) => i.track.videoId))
-    const fresh = more.filter((t) => !have.has(t.videoId)).slice(0, 25)
-    if (fresh.length === 0) return false
-    set({ queue: [...s.queue, ...toItems(fresh, true)] })
+    const add = fresh(s.queue, more).slice(0, 25)
+    if (add.length === 0) return false
+    set({ queue: [...s.queue, ...toItems(add, true)] })
     return true
   } catch {
     return false

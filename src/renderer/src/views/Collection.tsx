@@ -32,7 +32,7 @@ import { yt } from '../lib/api'
 import { useAsync } from '../lib/hooks'
 import { artistNames, cx, fmtTotal, plural } from '../lib/util'
 import { createPlaylist, deletePlaylist, editPlaylist, LIKED, loadPlaylist, removeDuplicates, saveOrder, useLibrary } from '../state/library'
-import { addToQueue, playNext, playTracks, startRadio } from '../state/player'
+import { addToQueue, playNext, playTracks, startMix } from '../state/player'
 import { navigate, openMenuAt, type MenuItem } from '../state/ui'
 
 const I = 15
@@ -165,6 +165,8 @@ export function PlaylistView(props: { id: string }): ReactNode {
     const items: MenuItem[] = [
       { label: 'Play next', icon: <ListStart size={I} />, onClick: () => playNext(shown) },
       { label: 'Add to queue', icon: <ListEnd size={I} />, onClick: () => addToQueue(shown) },
+      { label: 'Start a mix', icon: <Radio size={I} />, hint: 'radio', onClick: () => void startMix(shown) },
+      { label: 'Add a mix to the queue', icon: <Radio size={I} />, onClick: () => void startMix(shown, { append: true }) },
       { label: 'Add all to playlist', icon: <ListPlus size={I} />, children: playlistSubmenu(shown) },
       { label: 'Tag all', icon: <TagIcon size={I} />, children: tagSubmenu(shown) },
       { separator: true }
@@ -309,6 +311,8 @@ export function AlbumView(props: { id: string }): ReactNode {
               openMenuAt(e.currentTarget, [
                 { label: 'Play next', icon: <ListStart size={I} />, onClick: () => playNext(tracks) },
                 { label: 'Add to queue', icon: <ListEnd size={I} />, onClick: () => addToQueue(tracks) },
+                { label: 'Start a mix', icon: <Radio size={I} />, hint: 'radio', onClick: () => void startMix(tracks) },
+                { label: 'Add a mix to the queue', icon: <Radio size={I} />, onClick: () => void startMix(tracks, { append: true }) },
                 { label: 'Add all to playlist', icon: <ListPlus size={I} />, children: playlistSubmenu(tracks) },
                 { label: 'Tag all', icon: <TagIcon size={I} />, children: tagSubmenu(tracks) }
               ])
@@ -333,7 +337,7 @@ export function ArtistView(props: { id: string }): ReactNode {
       <Hero art={artist.thumb} round kind="Artist" title={artist.name} description={artist.description} meta={artist.audience && <span>{artist.audience}</span>}>
         <PlayButtons tracks={artist.topSongs}>
           {artist.topSongs[0] && (
-            <button className="btn big" onClick={() => void startRadio(artist.topSongs[0])}>
+            <button className="btn big" onClick={() => void startMix(artist.topSongs)}>
               <Radio size={17} /> Radio
             </button>
           )}

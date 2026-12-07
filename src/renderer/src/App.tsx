@@ -10,6 +10,7 @@ import { Visualizer } from './components/Visualizer'
 import { yt } from './lib/api'
 import { cx, thumb } from './lib/util'
 import { exportBackup, importBackup } from './lib/backup'
+import { isMusicLink, openSharedLink } from './lib/share'
 import { browseSignedOut, continueWithoutPremium, hydrateLibrary, onPageReady, refreshLibrary, showLink, signOut, useLibrary } from './state/library'
 import { hydrateMeta } from './state/meta'
 import { handlePlayerEvent, hydratePlayer, next, prev, toggle, usePlayer } from './state/player'
@@ -92,6 +93,15 @@ function SearchBox(): ReactNode {
   const submit = (q: string): void => {
     const query = q.trim()
     if (!query) return
+    // A pasted link from a friend (Spotify, Apple Music, YouTube…) opens instead of searching.
+    if (isMusicLink(query)) {
+      setValue('')
+      setOpen(false)
+      setActive(-1)
+      input.current?.blur()
+      void openSharedLink(query)
+      return
+    }
     setValue(query)
     setOpen(false)
     setActive(-1)
@@ -105,7 +115,7 @@ function SearchBox(): ReactNode {
       <input
         ref={input}
         value={value}
-        placeholder="Search songs, albums, artists, playlists"
+        placeholder="Search, or paste a Spotify / Apple Music / YouTube link"
         spellCheck={false}
         onChange={(e) => {
           setValue(e.target.value)

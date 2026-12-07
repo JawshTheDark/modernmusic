@@ -1,0 +1,164 @@
+// Sharing in both directions with friends on other services.
+//
+// Out: copy a link they can open. A song.link page offers the song on Spotify, Apple Music,
+//      YouTube and the rest; a Spotify search link lands them on the song inside Spotify.
+//      Both are built locally — nothing is looked up or sent anywhere.
+// In:  paste a link they sent (Spotify, Apple Music, song.link, Tidal, Deezer, SoundCloud,
+//      Bandcamp, or YouTube). YouTube links play directly; for the others the app reads the
+//      link's own preview title and finds the same song on YouTube Music.
+
+import type { SharedLinkInfo, Track } from '../../../shared/types'
+import { playTracks } from '../state/player'
+import { dismissToast, navigate, toast } from '../state/ui'
+import { errText, yt } from './api'
+import { artistNames } from './util'
+
+// ---------- out ----------
+
+async function copy(text: string, message: string): Promise<void> {
+  await navigator.clipboard.writeText(text)
+  toast(message)
+}
+
+export function shareTrack(track: Track, kind: 'universal' | 'spotify' | 'youtube'): Promise<void> {
+  if (kind === 'universal') return copy('https://song.link/y/' + track.videoId, 'Link copied — it opens in Spotify, Apple Music, YouTube…')
+  if (kind === 'spotify') {
+    const query = `${track.title} ${artistNames(track)}`.trim()
+    return copy('https://open.spotify.com/search/' + encodeURIComponent(query), 'Spotify link copied')
+  }
+  return copy('https://music.youtube.com/watch?v=' + track.videoId, 'YouTube Music link copied')
+}
+
+// ---------- in ----------
+
+const OTHER_HOSTS = ['open.spotify.com', 'spotify.link', 'music.apple.com', 'song.link', 'album.link', 'odesli.co', 'tidal.com', 'deezer.com', 'deezer.page.link', 'soundcloud.com', 'bandcamp.com']
+const YT_HOSTS = ['youtube.com', 'music.youtube.com', 'youtu.be']
+const hostIn = (host: string, list: string[]): boolean => list.some((h) => host === h || host.endsWith('.' + h))
+
+function parseUrl(text: string): URL | null {
+  try {
+    const u = new URL(text.trim())
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u : null
+  } catch {
+    return null
+  }
+}
+
+/** True when the text is a link this app knows how to open. */
+export function isMusicLink(text: string): boolean {
+  if (/\s/.test(text.trim())) return false
+  const u = parseUrl(text)
+  return !!u && (hostIn(u.hostname, YT_HOSTS) || hostIn(u.hostname, OTHER_HOSTS))
+}
+
+const ID = /^[\w-]{6,64}$/
+
+type YtTarget = { videoId: string } | { playlistId: string } | { albumId: string } | { artistId: string } | null
+
+function youTubeTarget(u: URL): YtTarget {
+  if (hostIn(u.hostname, ['youtu.be'])) {
+    const id = u.pathname.split('/')[1] ?? ''
+    return ID.test(id) ? { videoId: id } : null
+  }
+  const v = u.searchParams.get('v')
+  if (v && ID.test(v)) return { videoId: v }
+  const list = u.searchParams.get('list')
+  if (list && ID.test(list) && !list.startsWith('RD')) return { playlistId: list }
+  const browse = u.pathname.match(/^\/browse\/([\w-]+)/)?.[1]
+  if (browse?.startsWith('MPRE')) return { albumId: browse }
+  if (browse?.startsWith('VL')) return { playlistId: browse.slice(2) }
+  if (browse?.startsWith('UC')) return { artistId: browse }
+  const channel = u.pathname.match(/^\/channel\/([\w-]+)/)?.[1]
+  if (channel) return { artistId: channel }
+  const clip = u.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]+)/)?.[1]
+  if (clip && ID.test(clip)) return { videoId: clip }
+  return null
+}
+
+/** Strip the site's own wording from a preview title, leaving "Title Artist". `splitBy` also
+ *  drops the last " by " ("Stand by Me by Ben E. King" → "Stand by Me Ben E. King"); it is off
+ *  for sites whose title is the bare song name. */
+function tidy(title: string, splitBy: boolean): string {
+  let t = title
+    .replace(/^[‎‏]+/, '')
+    .replace(/\s*[|–—-]\s*(?:Spotify|Apple Music|TIDAL|Deezer|SoundCloud|Bandcamp|Songlink|Odesli)\b.*$/i, '')
+    .replace(/\s+on\s+(?:Apple Music|TIDAL|Deezer|SoundCloud|Spotify)\s*$/i, '')
+    .replace(/\s*[–—-]\s*(?:Song|Single|Album|EP)(?:\s+with Lyrics)?\s+by\s+/i, ' ')
+    .replace(/^Listen to\s+/i, '')
+  if (splitBy) {
+    const at = t.toLowerCase().lastIndexOf(' by ')
+    if (at > 0) t = t.slice(0, at) + ' ' + t.slice(at + 4)
+  }
+  return t.replace(/\s+/g, ' ').trim()
+}
+
+/** What to look for on YouTube Music, worked out from a link's preview. */
+export function describeLink(info: SharedLinkInfo): { query: string; kind: 'song' | 'album' | 'unsupported'; site: string } {
+  const title = info.title ?? ''
+  if (hostIn(info.host, ['spotify.com', 'spotify.link'])) {
+    const kind = /\/album\//.test(info.path) || info.type === 'music.album' ? 'album' : /\/(?:playlist|artist|show|episode|user)\//.test(info.path) ? 'unsupported' : 'song'
+    // Spotify's description reads "Artist · Album · Song · Year".
+    const artist = (info.description ?? '').split(' · ')[0]?.trim() ?? ''
+    const base = tidy(title, false)
+    return { query: base.toLowerCase().includes(artist.toLowerCase()) ? base : `${base} ${artist}`.trim(), kind, site: 'Spotify' }
+  }
+  if (hostIn(info.host, ['music.apple.com'])) {
+    const song = /[?&]i=\d+/.test(info.path) || /\/song\//.test(info.path)
+    const kind = /\/(?:playlist|artist|station|curator)\//.test(info.path) ? 'unsupported' : !song && /\/album\//.test(info.path) ? 'album' : 'song'
+    return { query: tidy(title, true), kind, site: 'Apple Music' }
+  }
+  const site = hostIn(info.host, ['tidal.com']) ? 'TIDAL' : hostIn(info.host, ['deezer.com', 'deezer.page.link']) ? 'Deezer' : hostIn(info.host, ['soundcloud.com']) ? 'SoundCloud' : hostIn(info.host, ['bandcamp.com']) ? 'Bandcamp' : 'the link'
+  return { query: tidy(title, true), kind: 'song', site }
+}
+
+export async function openSharedLink(text: string): Promise<void> {
+  const url = parseUrl(text)
+  if (!url) {
+    toast('That doesn’t look like a link', { kind: 'error' })
+    return
+  }
+  const progress = toast('Opening the link…', { sticky: true })
+  try {
+    if (hostIn(url.hostname, YT_HOSTS)) {
+      const target = youTubeTarget(url)
+      dismissToast(progress)
+      if (!target) toast('Couldn’t tell what that YouTube link points to', { kind: 'error' })
+      else if ('playlistId' in target) navigate({ name: 'playlist', id: target.playlistId })
+      else if ('albumId' in target) navigate({ name: 'album', id: target.albumId })
+      else if ('artistId' in target) navigate({ name: 'artist', id: target.artistId })
+      else {
+        const track = (await yt.track(target.videoId)) ?? { videoId: target.videoId, title: 'Shared song', artists: [] }
+        playTracks([track])
+      }
+      return
+    }
+    if (!hostIn(url.hostname, OTHER_HOSTS)) {
+      dismissToast(progress)
+      toast('Links from that site aren’t supported yet', { kind: 'error' })
+      return
+    }
+    const want = describeLink(await window.api.shareLookup(url.href))
+    if (want.kind === 'unsupported' || !want.query) {
+      dismissToast(progress)
+      toast(want.query ? 'Only song and album links can be opened — not playlists or artists yet' : 'Couldn’t read that link', { kind: 'error' })
+      return
+    }
+    const results = await yt.search(want.query, want.kind === 'album' ? 'albums' : 'songs')
+    dismissToast(progress)
+    const browse = (): void => navigate({ name: 'search', q: want.query })
+    if (want.kind === 'album') {
+      const album = results.albums[0]
+      if (!album) return browse()
+      navigate({ name: 'album', id: album.id })
+      toast(`Opened “${album.title}” — matched from ${want.site}`, { action: { label: 'Not it?', run: browse } })
+      return
+    }
+    const hit = results.tracks[0]
+    if (!hit) return browse()
+    playTracks([hit])
+    toast(`Playing “${hit.title}” · ${artistNames(hit)} — matched from ${want.site}`, { action: { label: 'Not it?', run: browse } })
+  } catch (err) {
+    dismissToast(progress)
+    toast('Couldn’t open that link: ' + errText(err), { kind: 'error' })
+  }
+}

@@ -23,6 +23,17 @@ export const plural = (n: number, word: string): string => `${n.toLocaleString()
 
 export const artistNames = (t: Track): string => t.artists.map((a) => a.name).join(', ')
 
+/** Identifies "the same song" across its audio and music-video uploads: title plus lead artist.
+ *  ("GRiZ, CloZee" and "GRiZ & Clozee" both lead with "griz".) */
+export function songKey(t: Track): string {
+  const lead = (t.artists[0]?.name ?? '')
+    .toLowerCase()
+    .split(/\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?|\band\b)\s*/)[0]
+    .trim()
+  if (!lead) return 'id:' + t.videoId
+  return t.title.toLowerCase().replace(/\s+/g, ' ').trim() + '|' + lead
+}
+
 /** Google-hosted artwork can be requested at any size; ask for what the slot needs. */
 export function thumb(url: string | undefined, size: number): string | undefined {
   if (!url) return undefined

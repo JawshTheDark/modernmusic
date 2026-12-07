@@ -2,9 +2,10 @@
 // actions, or fall through to a YouTube search — all from the keyboard.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, AudioLines, BarChart3, Download, FolderPlus, History, Home, Library, ListMusic, Play, Plus, Repeat, Search, Shuffle, SkipBack, SkipForward, Sparkles, Upload } from 'lucide-react'
+import { ArrowLeftRight, AudioLines, BarChart3, Download, FolderPlus, History, Home, Library, Link2, ListMusic, Play, Plus, Repeat, Search, Shuffle, SkipBack, SkipForward, Sparkles, Upload } from 'lucide-react'
 import { newPlaylistFrom } from '../lib/actions'
 import { exportBackup, importBackup } from '../lib/backup'
+import { isMusicLink, openSharedLink } from '../lib/share'
 import { openCompare } from './PlaylistCompare'
 import { cx } from '../lib/util'
 import { LIKED, useLibrary } from '../state/library'
@@ -58,6 +59,16 @@ export function CommandPalette(): ReactNode {
       { id: 'newsmart', title: 'New smart playlist…', icon: <Sparkles size={16} />, run: act(() => openSmartEditor()) },
       { id: 'compare', title: 'Compare playlists…', icon: <ArrowLeftRight size={16} />, run: act(() => openCompare()) },
       {
+        id: 'openlink',
+        title: 'Open a shared link…',
+        hint: 'Spotify, Apple Music, YouTube',
+        icon: <Link2 size={16} />,
+        run: act(async () => {
+          const link = await askText({ title: 'Open a shared link', label: 'Paste a Spotify, Apple Music, song.link or YouTube link', confirm: 'Open' })
+          if (link) void openSharedLink(link)
+        })
+      },
+      {
         id: 'newfolder',
         title: 'New folder…',
         icon: <FolderPlus size={16} />,
@@ -80,7 +91,10 @@ export function CommandPalette(): ReactNode {
   const results = useMemo(() => {
     const list = query ? commands.filter((c) => c.title.toLowerCase().includes(query) || c.hint?.toLowerCase().includes(query)) : commands
     const out = list.slice(0, 40)
-    if (q.trim()) out.push({ id: 'search', title: `Search for “${q.trim()}”`, hint: 'YouTube', icon: <Search size={16} />, run: () => (navigate({ name: 'search', q: q.trim() }), closePalette()) })
+    const typed = q.trim()
+    // A pasted link opens in the player; anything else falls through to a search.
+    if (isMusicLink(typed)) out.unshift({ id: 'link', title: 'Open this link in the player', hint: 'shared link', icon: <Link2 size={16} />, run: () => (void openSharedLink(typed), closePalette()) })
+    else if (typed) out.push({ id: 'search', title: `Search for “${typed}”`, hint: 'YouTube', icon: <Search size={16} />, run: () => (navigate({ name: 'search', q: typed }), closePalette()) })
     return out
   }, [commands, query, q])
 

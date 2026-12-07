@@ -131,6 +131,7 @@ export interface YtApi {
   album(id: string): Promise<AlbumDetail>
   artist(id: string): Promise<ArtistDetail>
   radio(videoId: string): Promise<Track[]>
+  track(videoId: string): Promise<Track | null>
   like(videoId: string, liked: boolean): Promise<void>
   playlistAdd(id: string, videoIds: string[]): Promise<AddResult[]>
   playlistRemove(id: string, items: PlaylistEntryRef[]): Promise<void>
@@ -190,6 +191,17 @@ export interface LinkInfo {
   signedIn: boolean
 }
 
+/** What a shared music link (Spotify, Apple Music, …) says about itself in its page preview. */
+export interface SharedLinkInfo {
+  host: string
+  /** path and query of the final page */
+  path: string
+  title?: string
+  description?: string
+  /** OpenGraph type, e.g. "music.song" or "music.album" */
+  type?: string
+}
+
 export type StoreName = 'meta' | 'library' | 'session' | 'link'
 
 /** What the preload script exposes on `window.api`. */
@@ -199,6 +211,7 @@ export interface Bridge {
   auth(command: string, ...args: unknown[]): Promise<unknown>
   link(command: string, ...args: unknown[]): Promise<unknown>
   viz(command: 'start' | 'stop'): Promise<void>
+  shareLookup(url: string): Promise<SharedLinkInfo>
   backup(command: 'export' | 'import', data?: unknown): Promise<unknown>
   readStore(name: StoreName): Promise<unknown>
   writeStore(name: StoreName, data: unknown): Promise<void>

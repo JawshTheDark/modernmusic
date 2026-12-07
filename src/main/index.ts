@@ -7,7 +7,7 @@ import { PlayerHost, chromeUserAgent } from './player'
 import { createYt } from './yt'
 import { LinkServer } from './link'
 import { readStore, writeStore } from './store'
-import type { AppEvent, AppInfo, LinkCookie, LinkInfo, NowPlayingMeta, YtApi } from '../shared/types'
+import type { AppEvent, AppInfo, LinkCookie, LinkInfo, NowPlayingMeta, SharedLinkInfo, YtApi } from '../shared/types'
 
 // Development switches (ignored in a packaged build).
 const dev = !app.isPackaged
@@ -81,6 +81,28 @@ function setupTrayAndShortcuts(): void {
   globalShortcut.register('MediaPlayPause', () => media('playpause'))
   globalShortcut.register('MediaNextTrack', () => media('next'))
   globalShortcut.register('MediaPreviousTrack', () => media('prev'))
+}
+
+/** Music sites whose shared links the app will read a preview from. */
+const SHARE_HOSTS = ['open.spotify.com', 'spotify.link', 'music.apple.com', 'song.link', 'album.link', 'odesli.co', 'tidal.com', 'deezer.com', 'deezer.page.link', 'soundcloud.com', 'bandcamp.com']
+const shareHostOk = (host: string): boolean => SHARE_HOSTS.some((h) => host === h || host.endsWith('.' + h))
+
+function decodeEntities(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|amp|quot|apos|lt|gt|nbsp);/gi, (whole, name: string) => {
+    const k = name.toLowerCase()
+    if (k === 'amp') return '&'
+    if (k === 'quot') return '"'
+    if (k === 'apos') return "'"
+    if (k === 'lt') return '<'
+    if (k === 'gt') return '>'
+    if (k === 'nbsp') return ' '
+    const code = k.startsWith('#x') ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10)
+    try {
+      return String.fromCodePoint(code)
+    } catch {
+      return whole
+    }
+  })
 }
 
 /** Path to the native per-app audio-capture helper. */
@@ -303,6 +325,43 @@ function registerIpc(): void {
     fromApp(event)
     if (command === 'start') startViz()
     else stopViz()
+  })
+
+  // Opening a link a friend shared from another service: read the page's own preview tags
+  // (the title/description every link preview uses) so the app can find the same song on
+  // YouTube Music. Only known music sites are fetched, and nothing about the user is sent.
+  ipcMain.handle('share:lookup', async (event, raw: string): Promise<SharedLinkInfo> => {
+    fromApp(event)
+    let url: URL
+    try {
+      url = new URL(String(raw).trim())
+    } catch {
+      throw new Error('That is not a link')
+    }
+    if (url.protocol !== 'https:' || !shareHostOk(url.hostname)) throw new Error('Links from that site are not supported yet')
+    const res = await fetch(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(12000),
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ModernMusic link preview)', Accept: 'text/html,application/xhtml+xml' }
+    })
+    if (!res.ok) throw new Error('That link returned an error (' + res.status + ')')
+    const final = new URL(res.url)
+    if (!shareHostOk(final.hostname)) throw new Error('That link led somewhere unexpected')
+    const html = (await res.text()).slice(0, 600000)
+    const meta = (prop: string): string | undefined => {
+      const m =
+        html.match(new RegExp('<meta[^>]*(?:property|name)=["\']' + prop + '["\'][^>]*content="([^"]*)"', 'i')) ??
+        html.match(new RegExp('<meta[^>]*content="([^"]*)"[^>]*(?:property|name)=["\']' + prop + '["\']', 'i'))
+      return m ? decodeEntities(m[1]).trim() : undefined
+    }
+    const titleTag = html.match(/<title[^>]*>([^<]*)<\/title>/i)
+    return {
+      host: final.hostname,
+      path: final.pathname + final.search,
+      title: meta('og:title') ?? meta('twitter:title') ?? (titleTag ? decodeEntities(titleTag[1]).trim() : undefined),
+      description: meta('og:description') ?? meta('twitter:description'),
+      type: meta('og:type')
+    }
   })
 
   ipcMain.handle('store:read', (event, name: string) => {
