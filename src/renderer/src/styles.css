@@ -2656,6 +2656,196 @@ textarea.input {
   text-decoration: underline;
 }
 
+/* ---------- Spotify: connect and copy playlists ---------- */
+
+.sp-steps {
+  margin: 12px 0 14px;
+  padding-left: 20px;
+  display: grid;
+  gap: 9px;
+  line-height: 1.5;
+}
+
+.sp-code {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.sp-code code {
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  user-select: text;
+}
+
+.sp-uses {
+  margin: 10px 0 14px;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  line-height: 1.5;
+}
+
+.sp-error {
+  margin-top: 12px;
+  color: #ff8095;
+  line-height: 1.45;
+}
+
+.sp-lead {
+  margin: -8px 0 14px;
+  line-height: 1.5;
+}
+
+.sp-source {
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.sp-list {
+  max-height: 46vh;
+  overflow-y: auto;
+  display: grid;
+  gap: 2px;
+}
+
+.sp-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.sp-row:hover {
+  background: var(--surface);
+}
+
+.sp-row.disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.sp-row input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.sp-row-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+
+.sp-row-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-row-sub {
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-running {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 26px 0 18px;
+  text-align: center;
+}
+
+.sp-run-title {
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.sp-run-sub {
+  color: var(--muted);
+}
+
+.sp-bar {
+  width: min(420px, 100%);
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.sp-bar-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width 0.2s;
+}
+
+.sp-report {
+  display: grid;
+  gap: 10px;
+}
+
+.sp-result {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.sp-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sp-result-name {
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-result-sub {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.sp-result-sub.bad {
+  color: #ff8095;
+}
+
+.sp-missing {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.sp-missing summary {
+  cursor: pointer;
+}
+
+.sp-missing ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  max-height: 180px;
+  overflow-y: auto;
+  user-select: text;
+}
+
 .web-strip {
   grid-area: main;
   align-self: start;

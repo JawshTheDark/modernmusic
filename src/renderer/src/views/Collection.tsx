@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   ArrowDownAZ,
+  ArrowLeftRight,
   ArrowUpAZ,
   CopyMinus,
   CopyPlus,
@@ -26,6 +27,7 @@ import {
 import type { Track } from '../../../shared/types'
 import { Art, Notice, ShelfRow, Spinner } from '../components/Basics'
 import { askText } from '../components/Dialogs'
+import { openTransfer } from '../components/Spotify'
 import { TrackList } from '../components/TrackList'
 import { folderSubmenu, playlistSubmenu, tagSubmenu } from '../lib/actions'
 import { yt } from '../lib/api'
@@ -192,7 +194,12 @@ export function PlaylistView(props: { id: string }): ReactNode {
         { label: 'Remove duplicates', icon: <CopyMinus size={I} />, onClick: () => void removeDuplicates(id) }
       )
     }
-    if (inLibrary) items.push({ label: 'Move to folder', icon: <FolderInput size={I} />, children: folderSubmenu(key) })
+    if (inLibrary) {
+      items.push(
+        { label: 'Move to folder', icon: <FolderInput size={I} />, children: folderSubmenu(key) },
+        { label: 'Copy to Spotify…', icon: <ArrowLeftRight size={I} />, onClick: () => openTransfer({ direction: 'toSpotify', ids: [id] }) }
+      )
+    }
     if (signedIn && !editable) {
       items.push({ label: 'Save a copy to my playlists', icon: <CopyPlus size={I} />, onClick: () => void createPlaylist(detail.title, detail.tracks) })
     }

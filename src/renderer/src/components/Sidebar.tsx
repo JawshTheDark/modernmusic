@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import {
+  ArrowLeftRight,
   BarChart3,
   ChevronDown,
   ChevronRight,
@@ -51,6 +52,7 @@ import { navigate, openMenu, openMenuAt, toast, useUI, type MenuItem, type Route
 import { openSmartEditor } from '../views/Local'
 import { Art } from './Basics'
 import { askConfirm, askText } from './Dialogs'
+import { openTransfer } from './Spotify'
 
 const I = 15
 
@@ -85,6 +87,7 @@ function PlaylistRow(props: { playlist: PlaylistSummary }): ReactNode {
       { label: 'Start a mix', icon: <Radio size={I} />, hint: 'radio', onClick: () => void mixFromCard(asCard(p)) },
       { separator: true },
       { label: 'Move to folder', icon: <FolderInput size={I} />, children: folderSubmenu(key) },
+      { label: 'Copy to Spotify…', icon: <ArrowLeftRight size={I} />, onClick: () => openTransfer({ direction: 'toSpotify', ids: [p.id] }) },
       { label: 'Refresh from YouTube', icon: <RefreshCw size={I} />, onClick: () => void loadPlaylist(p.id, true) }
     ]
     if (!liked && editable) {

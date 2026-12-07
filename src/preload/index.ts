@@ -10,6 +10,7 @@ const bridge: Bridge = {
   link: (command, ...args) => ipcRenderer.invoke('link', command, args),
   viz: (command) => ipcRenderer.invoke('viz', command),
   shareLookup: (url) => ipcRenderer.invoke('share:lookup', url),
+  spotify: (method, ...args) => ipcRenderer.invoke('spotify', method, args),
   backup: (command, data) => ipcRenderer.invoke('backup', command, data),
   readStore: (name) => ipcRenderer.invoke('store:read', name),
   writeStore: (name, data) => ipcRenderer.invoke('store:write', name, data),

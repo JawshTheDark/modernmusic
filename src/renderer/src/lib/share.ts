@@ -1,16 +1,19 @@
 // Sharing in both directions with friends on other services.
 //
 // Out: copy a link they can open. A song.link page offers the song on Spotify, Apple Music,
-//      YouTube and the rest; a Spotify search link lands them on the song inside Spotify.
-//      Both are built locally — nothing is looked up or sent anywhere.
+//      YouTube and the rest and is built locally. The Spotify link is the exact track when
+//      the app is connected to Spotify (it searches Spotify for the song), and otherwise a
+//      Spotify search link built locally.
 // In:  paste a link they sent (Spotify, Apple Music, song.link, Tidal, Deezer, SoundCloud,
 //      Bandcamp, or YouTube). YouTube links play directly; for the others the app reads the
 //      link's own preview title and finds the same song on YouTube Music.
 
 import type { SharedLinkInfo, Track } from '../../../shared/types'
 import { playTracks } from '../state/player'
+import { spotifyConnected } from '../state/spotify'
 import { dismissToast, navigate, toast } from '../state/ui'
 import { errText, yt } from './api'
+import { matchOnSpotify } from './match'
 import { artistNames } from './util'
 
 // ---------- out ----------
@@ -20,13 +23,32 @@ async function copy(text: string, message: string): Promise<void> {
   toast(message)
 }
 
-export function shareTrack(track: Track, kind: 'universal' | 'spotify' | 'youtube'): Promise<void> {
-  if (kind === 'universal') return copy('https://song.link/y/' + track.videoId, 'Link copied — it opens in Spotify, Apple Music, YouTube…')
-  if (kind === 'spotify') {
-    const query = `${track.title} ${artistNames(track)}`.trim()
-    return copy('https://open.spotify.com/search/' + encodeURIComponent(query), 'Spotify link copied')
+const spotifySearchUrl = (track: Track): string => 'https://open.spotify.com/search/' + encodeURIComponent(`${track.title} ${artistNames(track)}`.trim())
+
+/** The song's own page on Spotify when the app is connected and finds it; otherwise a Spotify search for it. */
+async function spotifyUrl(track: Track): Promise<{ url: string; exact: boolean }> {
+  if (!spotifyConnected()) return { url: spotifySearchUrl(track), exact: false }
+  const progress = toast('Finding it on Spotify…', { sticky: true })
+  try {
+    const hit = await matchOnSpotify(track)
+    return hit?.url ? { url: hit.url, exact: true } : { url: spotifySearchUrl(track), exact: false }
+  } catch {
+    return { url: spotifySearchUrl(track), exact: false }
+  } finally {
+    dismissToast(progress)
   }
-  return copy('https://music.youtube.com/watch?v=' + track.videoId, 'YouTube Music link copied')
+}
+
+export async function shareTrack(track: Track, kind: 'universal' | 'spotify' | 'youtube'): Promise<void> {
+  if (kind === 'universal') return copy('https://song.link/y/' + track.videoId, 'Link copied — it opens in Spotify, Apple Music, YouTube…')
+  if (kind === 'youtube') return copy('https://music.youtube.com/watch?v=' + track.videoId, 'YouTube Music link copied')
+  const found = await spotifyUrl(track)
+  const connected = spotifyConnected()
+  return copy(found.url, found.exact ? 'Spotify link copied' : connected ? 'No exact match on Spotify — copied a Spotify search link' : 'Spotify search link copied')
+}
+
+export async function openInSpotify(track: Track): Promise<void> {
+  void window.api.openExternal((await spotifyUrl(track)).url)
 }
 
 // ---------- in ----------

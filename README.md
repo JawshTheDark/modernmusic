@@ -78,6 +78,35 @@ but with YouTube's ads and no personal library.
   themselves from rules (artist, tag, playlist membership, play count, last played, length, …)
   and can be published to a real YouTube playlist.
 - Search, albums, artists, home recommendations, and local listening history.
+- **Mixes**: start (or queue) a radio-style mix from a song, a selection, a playlist, an album
+  or an artist.
+- **Sharing**: copy a song.link, Spotify or YouTube Music link for a song; paste a link a friend
+  sent (Spotify, Apple Music, song.link, Tidal, Deezer, SoundCloud, Bandcamp, YouTube) into the
+  search box to open it here.
+- **Visualizer** that reacts only to this app's audio, with several styles.
+- **Spotify** (optional): exact Spotify links when sharing, and copying playlists between
+  Spotify and YouTube Music in either direction.
+
+## Spotify (optional)
+
+Spotify only gives API access through a developer app that belongs to you (the owner needs
+Spotify Premium). In the account menu choose **Spotify…** and follow the steps: create an app
+at developer.spotify.com, add the redirect URI `http://127.0.0.1:8798/callback`, tick **Web
+API**, and paste the app's Client ID. Sign-in happens in your browser; the sign-in is kept
+encrypted on this computer and renews for six months before Spotify asks again.
+
+What it is used for:
+
+- **Share → Copy Spotify link** copies the exact track instead of a search link.
+- **Copy playlists** (account menu → Spotify…, or Ctrl+K): Spotify → YouTube Music for your
+  liked songs and the playlists you own, and YouTube Music → Spotify for any library playlist.
+  Songs are matched one by one on title, artist and length; anything without a confident match
+  is listed at the end rather than guessed.
+
+Limits that come from Spotify's rules, not from this app: an app can only read playlists you
+own or collaborate on (so a friend's playlist link can't be opened), search returns few results
+per call (large playlists take a while), and Spotify's music may not be played or mixed inside
+another service's player — so Spotify tracks are opened in Spotify, never played here.
 
 ## Project layout
 

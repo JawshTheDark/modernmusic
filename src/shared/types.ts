@@ -191,6 +191,54 @@ export interface LinkInfo {
   signedIn: boolean
 }
 
+// ---------- Spotify (the user's own developer app) ----------
+
+export interface SpTrack {
+  /** empty for local files, which Spotify lists without an id */
+  id: string
+  uri: string
+  name: string
+  artists: string[]
+  album?: string
+  durationMs?: number
+  /** link back to the track on Spotify */
+  url: string
+}
+
+export interface SpPlaylist {
+  id: string
+  name: string
+  count: number
+  owner?: string
+  /** Spotify only lets an app read the songs of playlists the user owns or collaborates on */
+  mine: boolean
+  url: string
+}
+
+export interface SpotifyStatus {
+  clientId: string | null
+  connected: boolean
+  /** display name of the connected account */
+  user: string | null
+  /** the redirect URI to register in the Spotify developer dashboard */
+  redirectUri: string
+}
+
+/** Spotify operations, all performed in the main process; tokens never reach the renderer. */
+export interface SpotifyApi {
+  status(): Promise<SpotifyStatus>
+  setClientId(clientId: string): Promise<SpotifyStatus>
+  connect(): Promise<SpotifyStatus>
+  disconnect(): Promise<SpotifyStatus>
+  searchTracks(query: string): Promise<SpTrack[]>
+  myPlaylists(): Promise<SpPlaylist[]>
+  likedCount(): Promise<number>
+  playlistTracks(playlistId: string): Promise<SpTrack[]>
+  likedTracks(): Promise<SpTrack[]>
+  createPlaylist(name: string, description: string): Promise<{ id: string; url: string }>
+  addToPlaylist(playlistId: string, uris: string[]): Promise<void>
+}
+
 /** What a shared music link (Spotify, Apple Music, …) says about itself in its page preview. */
 export interface SharedLinkInfo {
   host: string
@@ -212,6 +260,7 @@ export interface Bridge {
   link(command: string, ...args: unknown[]): Promise<unknown>
   viz(command: 'start' | 'stop'): Promise<void>
   shareLookup(url: string): Promise<SharedLinkInfo>
+  spotify(method: string, ...args: unknown[]): Promise<unknown>
   backup(command: 'export' | 'import', data?: unknown): Promise<unknown>
   readStore(name: StoreName): Promise<unknown>
   writeStore(name: StoreName, data: unknown): Promise<void>

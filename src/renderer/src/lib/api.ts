@@ -1,4 +1,12 @@
-import type { YtApi } from '../../../shared/types'
+import type { SpotifyApi, YtApi } from '../../../shared/types'
+
+/** Typed access to the Spotify operations that live in the main process. */
+export const spotify = new Proxy({} as SpotifyApi, {
+  get:
+    (_target, method: string) =>
+    (...args: unknown[]) =>
+      window.api.spotify(method, ...args)
+})
 
 /** Typed access to the YouTube Music operations that live in the main process. */
 export const yt = new Proxy({} as YtApi, {

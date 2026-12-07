@@ -7,7 +7,8 @@ import { PlayerHost, chromeUserAgent } from './player'
 import { createYt } from './yt'
 import { LinkServer } from './link'
 import { readStore, writeStore } from './store'
-import type { AppEvent, AppInfo, LinkCookie, LinkInfo, NowPlayingMeta, SharedLinkInfo, YtApi } from '../shared/types'
+import { createSpotify } from './spotify'
+import type { AppEvent, AppInfo, LinkCookie, LinkInfo, NowPlayingMeta, SharedLinkInfo, SpotifyApi, YtApi } from '../shared/types'
 
 // Development switches (ignored in a packaged build).
 const dev = !app.isPackaged
@@ -28,6 +29,7 @@ let yt: YtApi | null = null
 let link: LinkServer | null = null
 let tray: Tray | null = null
 let vizProc: ChildProcess | null = null
+let spotify: SpotifyApi | null = null
 
 const EVENT_TYPES = new Set(['state', 'tick', 'ended', 'error', 'media', 'audio'])
 
@@ -327,6 +329,15 @@ function registerIpc(): void {
     else stopViz()
   })
 
+  // Spotify, through the user's own developer app. Tokens stay in this process.
+  ipcMain.handle('spotify', async (event, method: string, args: unknown[]) => {
+    fromApp(event)
+    spotify ??= createSpotify()
+    if (typeof method !== 'string' || !Object.prototype.hasOwnProperty.call(spotify, method)) throw new Error('Unknown Spotify request: ' + method)
+    const fn = (spotify as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[method]
+    return fn.apply(spotify, Array.isArray(args) ? args : [])
+  })
+
   // Opening a link a friend shared from another service: read the page's own preview tags
   // (the title/description every link preview uses) so the app can find the same song on
   // YouTube Music. Only known music sites are fetched, and nothing about the user is sent.
@@ -378,7 +389,7 @@ function registerIpc(): void {
   })
   ipcMain.handle('app:open', (event, url: string) => {
     fromApp(event)
-    if (typeof url === 'string' && /^https:\/\/(music|www)\.youtube\.com\//.test(url)) void shell.openExternal(url)
+    if (typeof url === 'string' && /^https:\/\/(music\.youtube\.com|www\.youtube\.com|open\.spotify\.com|developer\.spotify\.com)\//.test(url)) void shell.openExternal(url)
   })
 
   // Playback events from the controller inside the YouTube Music page. That page is not ours,

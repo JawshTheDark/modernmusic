@@ -7,6 +7,7 @@ import { newPlaylistFrom } from '../lib/actions'
 import { exportBackup, importBackup } from '../lib/backup'
 import { isMusicLink, openSharedLink } from '../lib/share'
 import { openCompare } from './PlaylistCompare'
+import { openSpotify, openTransfer } from './Spotify'
 import { cx } from '../lib/util'
 import { LIKED, useLibrary } from '../state/library'
 import { addFolder, useMeta } from '../state/meta'
@@ -77,6 +78,8 @@ export function CommandPalette(): ReactNode {
           if (name) addFolder(name)
         })
       },
+      { id: 'spotify', title: 'Spotify: connect…', icon: <ArrowLeftRight size={16} />, run: act(() => openSpotify()) },
+      { id: 'transfer', title: 'Copy playlists between Spotify and YouTube Music…', icon: <ArrowLeftRight size={16} />, run: act(() => openTransfer()) },
       { id: 'backup', title: 'Back up to a file…', icon: <Download size={16} />, run: act(() => void exportBackup()) },
       { id: 'restore', title: 'Restore from a file…', icon: <Upload size={16} />, run: act(() => void importBackup()) }
     ]

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, Upload, User, X } from 'lucide-react'
+import { ArrowLeftRight, Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, Upload, User, X } from 'lucide-react'
 import type { AppEvent, LinkInfo } from '../../shared/types'
 import { ContextMenu, ScrollContext, Spinner, Toasts } from './components/Basics'
 import { CommandPalette } from './components/CommandPalette'
 import { askConfirm } from './components/Dialogs'
 import { PlayerBar, QueuePanel } from './components/Player'
 import { Sidebar } from './components/Sidebar'
+import { openSpotify } from './components/Spotify'
 import { Visualizer } from './components/Visualizer'
 import { yt } from './lib/api'
 import { cx, thumb } from './lib/util'
@@ -13,6 +14,7 @@ import { exportBackup, importBackup } from './lib/backup'
 import { isMusicLink, openSharedLink } from './lib/share'
 import { browseSignedOut, continueWithoutPremium, hydrateLibrary, onPageReady, refreshLibrary, showLink, signOut, useLibrary } from './state/library'
 import { hydrateMeta } from './state/meta'
+import { refreshSpotify, useSpotify } from './state/spotify'
 import { handlePlayerEvent, hydratePlayer, next, prev, toggle, usePlayer } from './state/player'
 import { goBack, goForward, navigate, openMenuAt, toast, togglePalette, useUI, type MenuItem, type Route } from './state/ui'
 import { HomeView, LibraryView, SearchView } from './views/Browse'
@@ -26,6 +28,7 @@ let booting: Promise<void> | null = null
 function boot(): Promise<void> {
   booting ??= (async () => {
     await Promise.all([hydrateMeta(), hydrateLibrary(), hydratePlayer()])
+    void refreshSpotify()
     const onEvent = (event: AppEvent): void => {
       handlePlayerEvent(event)
       if (event.type === 'linked') {
@@ -164,7 +167,10 @@ function SearchBox(): ReactNode {
 
 function AccountButton(): ReactNode {
   const account = useLibrary((s) => s.account)
+  const spotifyOn = useSpotify((s) => !!s.status?.connected)
   const dataItems: MenuItem[] = [
+    { label: 'Spotify…', icon: <ArrowLeftRight size={15} />, hint: spotifyOn ? 'connected' : 'links, playlists', onClick: openSpotify },
+    { separator: true },
     { label: 'Back up to a file…', icon: <Download size={15} />, onClick: () => void exportBackup() },
     { label: 'Restore from a file…', icon: <Upload size={15} />, onClick: () => void importBackup() }
   ]

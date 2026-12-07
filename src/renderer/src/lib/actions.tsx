@@ -4,6 +4,7 @@ import {
   CirclePlus,
   Copy,
   Disc3,
+  ExternalLink,
   Heart,
   HeartOff,
   ListEnd,
@@ -25,7 +26,8 @@ import { addTag, setTag, useMeta } from '../state/meta'
 import { addToQueue, playNext, playTracks, startMix } from '../state/player'
 import { navigate, toast, type MenuItem } from '../state/ui'
 import { errText, yt } from './api'
-import { shareTrack } from './share'
+import { openInSpotify, shareTrack } from './share'
+import { spotifyConnected } from '../state/spotify'
 
 const I = 15
 
@@ -65,8 +67,10 @@ export function tagSubmenu(tracks: Track[]): MenuItem[] {
 export function shareSubmenu(track: Track): MenuItem[] {
   return [
     { label: 'Copy link for any app', icon: <Copy size={I} />, hint: 'song.link', onClick: () => void shareTrack(track, 'universal') },
-    { label: 'Copy Spotify link', icon: <Copy size={I} />, hint: 'search', onClick: () => void shareTrack(track, 'spotify') },
-    { label: 'Copy YouTube Music link', icon: <Copy size={I} />, onClick: () => void shareTrack(track, 'youtube') }
+    { label: 'Copy Spotify link', icon: <Copy size={I} />, hint: spotifyConnected() ? 'exact track' : 'search', onClick: () => void shareTrack(track, 'spotify') },
+    { label: 'Copy YouTube Music link', icon: <Copy size={I} />, onClick: () => void shareTrack(track, 'youtube') },
+    { separator: true },
+    { label: 'Open in Spotify', icon: <ExternalLink size={I} />, onClick: () => void openInSpotify(track) }
   ]
 }
 
