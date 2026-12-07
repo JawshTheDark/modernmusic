@@ -117,15 +117,32 @@ export function createSpotify(): SpotifyApi {
     const token = await accessToken()
     const url = new URL(API + path)
     for (const [k, v] of Object.entries(opts.query ?? {})) url.searchParams.set(k, String(v))
-    const res = await fetch(url, {
-      method,
-      headers: { Authorization: 'Bearer ' + token, ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-      signal: AbortSignal.timeout(25000)
-    })
+    // Reads are safe to repeat, so brief Spotify hiccups (5xx, dropped connections) are retried
+    // with a growing pause. Writes are not repeated: a retry could create a playlist twice.
+    const repeatable = method === 'GET' && attempt < 3
+    let res: Response
+    try {
+      res = await fetch(url, {
+        method,
+        headers: { Authorization: 'Bearer ' + token, ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+        signal: AbortSignal.timeout(25000)
+      })
+    } catch {
+      if (repeatable) {
+        await sleep(900 * 2 ** attempt)
+        return call(method, path, opts, attempt + 1)
+      }
+      throw new Error('Could not reach Spotify. Check your connection and try again.')
+    }
     if (res.status === 401 && attempt === 0 && tokens) {
       tokens.expiresAt = 0
       return call(method, path, opts, 1)
+    }
+    if (res.status >= 500 && repeatable) {
+      void res.body?.cancel()
+      await sleep(900 * 2 ** attempt)
+      return call(method, path, opts, attempt + 1)
     }
     if (res.status === 429 && attempt < 5) {
       // Spotify says how long to wait; long waits mean the app's quota is spent for now.
@@ -143,10 +160,27 @@ export function createSpotify(): SpotifyApi {
     }
     if (!res.ok) {
       const message = data?.error?.message || res.statusText || 'request failed'
-      if (res.status === 403) throw new Error(`Spotify refused that (${message}). It only lets apps read playlists you own or collaborate on.`)
-      throw new Error(`Spotify: ${message}`)
+      const what = `${method} ${path.replace(/\/[A-Za-z0-9]{16,}/g, '/…')}`
+      const listed = 'make sure the Spotify account you signed in with is listed under User Management in your developer app’s settings'
+      if (res.status === 403) {
+        throw new Error(`Spotify refused that (403: ${message}, ${what}). For a personal app this happens when reading a playlist you don’t own, or when the account isn’t allowed yet — ${listed}.`)
+      }
+      if (res.status >= 500) {
+        throw new Error(`Spotify isn’t answering right now (${res.status}: ${message}, ${what}). Try again in a moment. If it keeps happening, ${listed}.`)
+      }
+      throw new Error(`Spotify: ${message} (${res.status}, ${what})`)
     }
     return data
+  }
+
+  /** The connected account (needed to tell which playlists are the user's own); read once and remembered. */
+  async function me(): Promise<{ id: string; name: string }> {
+    const s = await load()
+    if (s.user?.id) return s.user
+    const data = await call('GET', '/me')
+    s.user = { id: String(data?.id ?? ''), name: String(data?.display_name || data?.id || 'Spotify') }
+    await persist()
+    return s.user
   }
 
   async function pages(path: string, query: Record<string, string | number> = {}): Promise<J[]> {
@@ -251,9 +285,10 @@ export function createSpotify(): SpotifyApi {
       })
 
       tokens = await tokenRequest({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier })
-      const me = await call('GET', '/me')
-      s.user = { id: String(me?.id ?? ''), name: String(me?.display_name || me?.id || 'Spotify') }
+      s.user = undefined
+      // The sign-in itself succeeded, so keep it even if the profile can't be read right now.
       await persist()
+      await me().catch(() => undefined)
       return status()
     },
 
@@ -274,7 +309,7 @@ export function createSpotify(): SpotifyApi {
     },
 
     async myPlaylists(): Promise<SpPlaylist[]> {
-      const me = (await load()).user?.id
+      const mine = (await me()).id
       return (await pages('/me/playlists'))
         .filter((p) => p?.id)
         .map((p) => ({
@@ -282,7 +317,7 @@ export function createSpotify(): SpotifyApi {
           name: p.name || 'Untitled playlist',
           count: p.items?.total ?? p.tracks?.total ?? 0,
           owner: p.owner?.display_name || undefined,
-          mine: p.owner?.id === me || !!p.collaborative,
+          mine: p.owner?.id === mine || !!p.collaborative,
           url: p.external_urls?.spotify ?? 'https://open.spotify.com/playlist/' + p.id
         }))
     },

@@ -2692,6 +2692,11 @@ textarea.input {
   margin-top: 12px;
   color: #ff8095;
   line-height: 1.45;
+  user-select: text;
+}
+
+.sp-error .btn {
+  margin-top: 8px;
 }
 
 .sp-lead {

@@ -230,6 +230,7 @@ function TransferDialog(props: { initial?: { direction: Direction; ids?: string[
   const [results, setResults] = useState<TransferResult[]>([])
   const [sp, setSp] = useState<{ playlists: SpPlaylist[]; liked: number } | null>(null)
   const [spError, setSpError] = useState('')
+  const [reload, setReload] = useState(0)
   const cancel = useRef(false)
   const ytPlaylists = useLibrary((s) => s.playlists)
   const details = useLibrary((s) => s.details)
@@ -243,22 +244,34 @@ function TransferDialog(props: { initial?: { direction: Direction; ids?: string[
     []
   )
 
+  // Read the Spotify side when it is first needed, and again on "Try again". The playlists and
+  // the Liked Songs count are separate requests; whichever one works is shown.
+  const loaded = useRef(false)
   useEffect(() => {
-    if (direction !== 'toYouTube' || sp) return
+    if (direction !== 'toYouTube' || loaded.current) return
     let live = true
-    Promise.all([spotify.myPlaylists(), spotify.likedCount()])
-      .then(([playlists, liked]) => live && setSp({ playlists, liked }))
-      .catch((err) => live && setSpError(errText(err)))
+    setSpError('')
+    void Promise.allSettled([spotify.myPlaylists(), spotify.likedCount()]).then(([lists, liked]) => {
+      if (!live) return
+      if (lists.status === 'rejected' && liked.status === 'rejected') {
+        setSpError(errText(lists.reason))
+        return
+      }
+      loaded.current = lists.status === 'fulfilled' && liked.status === 'fulfilled'
+      setSp({ playlists: lists.status === 'fulfilled' ? lists.value : [], liked: liked.status === 'fulfilled' ? liked.value : -1 })
+      if (lists.status === 'rejected') setSpError('Couldn’t read your playlists. ' + errText(lists.reason))
+      else if (liked.status === 'rejected') setSpError('Couldn’t read your Liked Songs. ' + errText(liked.reason))
+    })
     return () => {
       live = false
     }
-  }, [direction, sp])
+  }, [direction, reload])
 
   const rows: Row[] =
     direction === 'toYouTube'
       ? sp
         ? [
-            { id: 'liked', label: 'Liked Songs', copyName: 'Liked Songs (Spotify)', count: sp.liked, url: 'https://open.spotify.com/collection/tracks' },
+            ...(sp.liked >= 0 ? [{ id: 'liked', label: 'Liked Songs', copyName: 'Liked Songs (Spotify)', count: sp.liked, url: 'https://open.spotify.com/collection/tracks' } as Row] : []),
             ...sp.playlists.map(
               (p): Row => ({
                 id: p.id,
@@ -326,7 +339,22 @@ function TransferDialog(props: { initial?: { direction: Direction; ids?: string[
         </p>
         <div className="sp-source">{direction === 'toYouTube' ? 'From your Spotify library' : 'From your YouTube Music library'}</div>
         {direction === 'toYouTube' && !sp && !spError && <Spinner label="Reading your Spotify playlists…" />}
-        {direction === 'toYouTube' && spError && <p className="sp-error">{spError}</p>}
+        {direction === 'toYouTube' && spError && (
+          <div className="sp-error">
+            <p>{spError}</p>
+            <button
+              className="btn small"
+              onClick={() => {
+                loaded.current = false
+                setSpError('')
+                setSp(null)
+                setReload((n) => n + 1)
+              }}
+            >
+              Try again
+            </button>
+          </div>
+        )}
         <div className="sp-list">
           {rows.map((r) => (
             <label key={r.id} className={cx('sp-row', r.disabled && 'disabled')}>
