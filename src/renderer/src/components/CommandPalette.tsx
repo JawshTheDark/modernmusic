@@ -13,6 +13,7 @@ import { LIKED, useLibrary } from '../state/library'
 import { addFolder, useMeta } from '../state/meta'
 import { cycleRepeat, next, prev, toggle, toggleShuffle } from '../state/player'
 import { closePalette, navigate, openVisual, toggleQueue, useUI, type Route } from '../state/ui'
+import { checkForUpdate } from '../lib/update'
 import { openSmartEditor } from '../views/Local'
 import { askText } from './Dialogs'
 
@@ -81,7 +82,8 @@ export function CommandPalette(): ReactNode {
       { id: 'spotify', title: 'Spotify: connect…', icon: <ArrowLeftRight size={16} />, run: act(() => openSpotify()) },
       { id: 'transfer', title: 'Copy playlists between Spotify and YouTube Music…', icon: <ArrowLeftRight size={16} />, run: act(() => openTransfer()) },
       { id: 'backup', title: 'Back up to a file…', icon: <Download size={16} />, run: act(() => void exportBackup()) },
-      { id: 'restore', title: 'Restore from a file…', icon: <Upload size={16} />, run: act(() => void importBackup()) }
+      { id: 'restore', title: 'Restore from a file…', icon: <Upload size={16} />, run: act(() => void importBackup()) },
+      { id: 'update', title: 'Check for updates', icon: <Download size={16} />, run: act(() => void checkForUpdate()) }
     ]
     const dyn: Command[] = playlists
       .filter((p) => !hidden.includes(p.id))

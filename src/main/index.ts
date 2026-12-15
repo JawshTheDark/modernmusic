@@ -10,7 +10,7 @@ import { readStore, writeStore } from './store'
 import { createSpotify } from './spotify'
 import { startLinuxViz } from './viz-linux'
 import { buildFirefoxAddon, FIREFOX_ADDON_FILE } from './firefox'
-import type { AppEvent, AppInfo, LinkCookie, LinkInfo, NowPlayingMeta, SharedLinkInfo, SpotifyApi, YtApi } from '../shared/types'
+import type { AppEvent, AppInfo, LinkCookie, LinkInfo, NowPlayingMeta, SharedLinkInfo, SpotifyApi, UpdateInfo, YtApi } from '../shared/types'
 
 // Development switches (ignored in a packaged build).
 const dev = !app.isPackaged
@@ -96,6 +96,20 @@ function media(action: 'next' | 'prev' | 'playpause'): void {
 // links), so YouTube Music links reach the app three other ways: the companion extension
 // passes on the ones the browser is about to open, the system starts the app for
 // `modernmusic://open?url=…` links, and a link can be given on the command line.
+
+/** Where releases are published. */
+const REPO = 'JawshTheDark/modernmusic'
+
+/** Whether version `a` is later than `b`, comparing the dotted numbers ("0.10.0" is later than "0.9.3"). */
+function newerVersion(a: string, b: string): boolean {
+  const parts = (v: string): number[] => v.split(/[.+-]/).map((n) => parseInt(n, 10) || 0)
+  const x = parts(a)
+  const y = parts(b)
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
+  }
+  return false
+}
 
 const SCHEME = 'modernmusic'
 const LINK_HOST = /^(music\.youtube\.com|www\.youtube\.com|m\.youtube\.com|youtube\.com|youtu\.be|song\.link|album\.link|odesli\.co)$/i
@@ -501,9 +515,28 @@ function registerIpc(): void {
     fromApp(event)
     return { guest: GUEST, version: app.getVersion() }
   })
+  // Is there a newer release? One anonymous request to GitHub's public API; nothing about the
+  // user or this computer is sent beyond what any web request carries.
+  ipcMain.handle('app:checkUpdate', async (event): Promise<UpdateInfo> => {
+    fromApp(event)
+    const res = await fetch('https://api.github.com/repos/' + REPO + '/releases/latest', {
+      signal: AbortSignal.timeout(12000),
+      headers: { 'User-Agent': 'ModernMusic-update-check', Accept: 'application/vnd.github+json' }
+    })
+    if (res.status === 404) throw new Error('No release has been published yet')
+    if (!res.ok) throw new Error('GitHub answered ' + res.status)
+    const body = (await res.json()) as { tag_name?: unknown; html_url?: unknown }
+    const latest = String(body.tag_name ?? '').replace(/^v/i, '')
+    if (!/^\d+(\.\d+)*/.test(latest)) throw new Error('GitHub gave no version number')
+    const current = app.getVersion()
+    const page = 'https://github.com/' + REPO + '/releases/'
+    const url = typeof body.html_url === 'string' && body.html_url.startsWith(page) ? body.html_url : page + 'latest'
+    return { current, latest, newer: newerVersion(latest, current), url }
+  })
   ipcMain.handle('app:open', (event, url: string) => {
     fromApp(event)
-    if (typeof url !== 'string' || !/^https:\/\/(music\.youtube\.com|www\.youtube\.com|open\.spotify\.com|developer\.spotify\.com)\//.test(url)) return
+    const ownRelease = typeof url === 'string' && url.startsWith('https://github.com/' + REPO + '/releases/')
+    if (typeof url !== 'string' || (!ownRelease && !/^https:\/\/(music\.youtube\.com|www\.youtube\.com|open\.spotify\.com|developer\.spotify\.com)\//.test(url))) return
     // The companion extension sends YouTube Music links back to this app. One the app opens
     // itself is meant for the browser, so it is marked for the extension to leave alone.
     const marked = url.startsWith('https://music.youtube.com/') && !url.includes('#') ? url + '#in-browser' : url

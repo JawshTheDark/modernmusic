@@ -51,7 +51,7 @@ works with friends who use Spotify or Apple Music.
 | **Sharing** | Copy a song.link, Spotify or YouTube Music link. Paste a link a friend sent (Spotify, Apple Music, song.link, Tidal, Deezer, SoundCloud, Bandcamp, YouTube) and the app finds the song. |
 | **Links open in the app** | Click a YouTube Music or song.link link anywhere and it plays here instead of in a browser tab. |
 | **Spotify** | Optional: exact Spotify links, and copying playlists between Spotify and YouTube Music in either direction. |
-| **Extras** | Command palette (Ctrl+K), listening stats, playback speed, sleep timer, media keys, tray controls, backup and restore. |
+| **Extras** | Command palette (Ctrl+K), listening stats, playback speed, sleep timer, media keys, tray controls, backup and restore, and a check for new versions against GitHub releases. |
 
 ## Install
 

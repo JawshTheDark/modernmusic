@@ -12,6 +12,7 @@ import { yt } from './lib/api'
 import { cx, thumb } from './lib/util'
 import { exportBackup, importBackup } from './lib/backup'
 import { isMusicLink, openSharedLink } from './lib/share'
+import { checkForUpdate } from './lib/update'
 import { browseSignedOut, continueWithoutPremium, hydrateLibrary, onPageReady, refreshLibrary, showLink, signOut, useLibrary } from './state/library'
 import { hydrateMeta } from './state/meta'
 import { refreshSpotify, useSpotify } from './state/spotify'
@@ -62,6 +63,8 @@ function boot(): Promise<void> {
     const state = (await window.api.auth('state')) as { ready: boolean; loggedIn: boolean; webVisible: boolean }
     useUI.setState({ webVisible: state.webVisible })
     if (state.ready && useLibrary.getState().phase === 'boot') onEvent({ type: 'page', ready: true, loggedIn: state.loggedIn })
+    // a quiet look for a newer version, once things have settled
+    setTimeout(() => void checkForUpdate(true), 8000)
     void window.api.linksReady(useLibrary.getState().phase === 'ready')
     void takeLink()
   })()
@@ -192,7 +195,9 @@ function AccountButton(): ReactNode {
     { label: 'Spotify…', icon: <ArrowLeftRight size={15} />, hint: spotifyOn ? 'connected' : 'links, playlists', onClick: openSpotify },
     { separator: true },
     { label: 'Back up to a file…', icon: <Download size={15} />, onClick: () => void exportBackup() },
-    { label: 'Restore from a file…', icon: <Upload size={15} />, onClick: () => void importBackup() }
+    { label: 'Restore from a file…', icon: <Upload size={15} />, onClick: () => void importBackup() },
+    { separator: true },
+    { label: 'Check for updates', icon: <Download size={15} />, onClick: () => void checkForUpdate() }
   ]
   const menu = (): MenuItem[] => {
     if (!account?.signedIn) return [{ label: 'Connect your browser', icon: <Link2 size={15} />, onClick: showLink }, { separator: true }, ...dataItems]

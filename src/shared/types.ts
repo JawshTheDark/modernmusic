@@ -186,6 +186,15 @@ export type AppEvent =
   /** a link arrived from outside the app; collect it with `takeLink` */
   | { type: 'open-link' }
 
+/** What a look at the project's GitHub releases found. */
+export interface UpdateInfo {
+  current: string
+  latest: string
+  newer: boolean
+  /** the release's page, where the installers are */
+  url: string
+}
+
 export interface AppInfo {
   guest: boolean
   version: string
@@ -296,6 +305,8 @@ export interface Bridge {
   readStore(name: StoreName): Promise<unknown>
   writeStore(name: StoreName, data: unknown): Promise<void>
   info(): Promise<AppInfo>
+  /** asks GitHub for the latest release and compares it with this copy */
+  checkUpdate(): Promise<UpdateInfo>
   openExternal(url: string): Promise<void>
   /** the link waiting to be opened (from the browser extension, a modernmusic:// link or the
    *  command line), if any; it is handed over once */
