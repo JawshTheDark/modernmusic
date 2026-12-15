@@ -406,6 +406,26 @@ export function clearUpcoming(): void {
   set({ queue: s.queue.slice(0, s.index + 1) })
 }
 
+/** Empties the queue and stops playback. The toast can put it all back. */
+export function clearQueue(): void {
+  const s = get()
+  if (s.queue.length === 0) return
+  const kept = { queue: s.queue, index: s.index, time: s.time }
+  engine('stop')
+  set({ queue: [], index: -1, status: 'idle', time: 0, duration: 0, loaded: 0, ad: false })
+  toast(`Cleared ${s.queue.length === 1 ? '1 song' : s.queue.length + ' songs'} from the queue`, {
+    action: {
+      label: 'Undo',
+      run: () => {
+        if (get().queue.length > 0) return // something else is playing by now
+        set({ queue: kept.queue })
+        // back where it was, but paused: it was stopped on purpose
+        start(kept.index, { autoplay: false, at: kept.time })
+      }
+    }
+  })
+}
+
 export function toggleShuffle(): void {
   const s = get()
   const head = s.queue.slice(0, s.index + 1)

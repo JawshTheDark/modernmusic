@@ -7,6 +7,7 @@ import {
   Gauge,
   Heart,
   ThumbsDown,
+  ListX,
   MicVocal,
   Infinity as InfinityIcon,
   ListMusic,
@@ -31,6 +32,7 @@ import { endDrag, getDrag, startDrag } from '../lib/dnd'
 import { artistNames, cx, fmtTime } from '../lib/util'
 import { createPlaylist, setDisliked, setLiked, useLibrary } from '../state/library'
 import {
+  clearQueue,
   clearUpcoming,
   cycleRepeat,
   insertAt,
@@ -363,6 +365,9 @@ export function QueuePanel(): ReactNode {
           </button>
           <button className="icon-btn small" title="Clear everything after this song" disabled={upcoming <= 0} onClick={clearUpcoming}>
             <Trash2 size={16} />
+          </button>
+          <button className="icon-btn small" title="Clear the whole queue" aria-label="Clear the whole queue" disabled={queue.length === 0} onClick={clearQueue}>
+            <ListX size={16} />
           </button>
           <button className="icon-btn small q-collapse" title="Collapse queue" aria-label="Collapse queue" onClick={toggleQueue}>
             <ChevronsRight size={16} />
