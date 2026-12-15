@@ -151,7 +151,19 @@ function blendAhead(s: PlayerState, item: QueueItem, time: number, duration: num
 
 // ---------- building the queue ----------
 
-export function playTracks(tracks: Track[], startIndex = 0, options: { shuffle?: boolean } = {}): void {
+/** Is this the song in the player right now, part-way through (playing, or paused in the middle)? */
+function underway(videoId: string): boolean {
+  const s = get()
+  if (currentItem(s)?.track.videoId !== videoId) return false
+  if (s.status === 'playing' || s.status === 'buffering' || s.status === 'loading') return true
+  return s.status === 'paused' && s.time > 0 && s.time < s.duration - 0.5
+}
+
+/** Replaces the queue and plays it. When it opens with the song that is already playing, that
+ *  song carries on from where it is and only what follows it changes. `keep` says whether to do
+ *  that; left out, it applies to a list, but not to one song on its own or to the list that is
+ *  already queued, where the only thing the click can mean is "from the top". */
+export function playTracks(tracks: Track[], startIndex = 0, options: { shuffle?: boolean; keep?: boolean } = {}): void {
   const list = playable(tracks)
   if (list.length === 0) {
     toast('Nothing playable here', { kind: 'error' })
@@ -168,8 +180,26 @@ export function playTracks(tracks: Track[], startIndex = 0, options: { shuffle?:
     first = 0
   }
   errorStreak = 0
+  const old = currentItem()
+  const keep = options.keep ?? (list.length > 1 && !alreadyQueued(list))
+  if (keep && old && underway(items[first].track.videoId)) {
+    // Same entry id, so the listen is still counted once and a fade already begun still belongs to it.
+    const track = { ...items[first].track, duration: items[first].track.duration ?? old.track.duration }
+    items[first] = { ...items[first], uid: old.uid, track }
+    set({ queue: items, shuffle, index: first })
+    if (get().status === 'paused') toggle()
+    return
+  }
   set({ queue: items, shuffle })
   start(first)
+}
+
+/** Whether the queue is already these songs (in any order, leaving out what radio added). */
+function alreadyQueued(list: Track[]): boolean {
+  const queued = get().queue.filter((q) => !q.auto).map((q) => q.track.videoId)
+  if (queued.length !== list.length) return false
+  const ids = new Set(queued)
+  return list.every((t) => ids.has(t.videoId))
 }
 
 export function playNext(tracks: Track[]): void {
@@ -236,7 +266,7 @@ function fresh(existing: QueueItem[], candidates: Track[]): Track[] {
 }
 
 export async function startRadio(track: Track): Promise<void> {
-  playTracks([track])
+  playTracks([track], 0, { keep: true })
   try {
     const more = await yt.radio(track.videoId)
     const s = get()
@@ -259,9 +289,12 @@ export async function startMix(seeds: Track[], options: { append?: boolean } = {
   }
   const append = !!options.append && get().queue.length > 0
   if (!append && pool.length === 1) return startRadio(pool[0])
-  const picks = pool.length === 1 ? pool : shuffled(pool).slice(0, 4)
+  let picks = pool.length === 1 ? pool : shuffled(pool).slice(0, 4)
+  // If one of these songs is playing already, the mix grows out of it instead of cutting it off.
+  const playing = append ? undefined : pool.find((t) => underway(t.videoId))
+  if (playing) picks = [playing, ...picks.filter((t) => t.videoId !== playing.videoId)].slice(0, 4)
   const first = picks[0]
-  if (!append) playTracks([first])
+  if (!append) playTracks([first], 0, { keep: true })
   const progress = append ? toast('Building a mix…', { sticky: true }) : null
   try {
     const lists = await Promise.all(picks.map((t) => yt.radio(t.videoId).catch(() => [] as Track[])))
