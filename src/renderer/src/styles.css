@@ -1593,6 +1593,16 @@ textarea.input {
   z-index: 2;
 }
 
+/* The title bar underneath is still the strip the window is dragged by, and a drag strip
+   swallows clicks whatever is drawn over it. Anything clickable that reaches into that strip
+   has to opt out, or only the part below the strip works. */
+.visual button,
+.modal,
+.menu,
+.toast {
+  -webkit-app-region: no-drag;
+}
+
 .visual-bar {
   position: absolute;
   bottom: 26px;
