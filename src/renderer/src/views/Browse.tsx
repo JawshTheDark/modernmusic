@@ -1,18 +1,19 @@
 // Home, search and the library overview.
 
-import { useMemo, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, ListMusic, Plus, Search, Sparkles } from 'lucide-react'
-import type { Card, SearchFilter, Track } from '../../../shared/types'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeftRight, ChevronDown, Eraser, ListChecks, ListMusic, Merge, Plus, Search, Sparkles, Trash2, X } from 'lucide-react'
+import type { Card, HomeChip, SearchFilter, Track } from '../../../shared/types'
 import { Art, CardTile, Notice, ShelfRow, Spinner } from '../components/Basics'
 import { openCompare } from '../components/PlaylistCompare'
 import { TrackList } from '../components/TrackList'
 import { cardMenu, newPlaylistFrom, openCard, playCard } from '../lib/actions'
 import { yt } from '../lib/api'
 import { useAsync } from '../lib/hooks'
+import { deletePlaylists, findEmptyPlaylists, mergePlaylists, sameNameGroups } from '../lib/playlistBulk'
 import { artistNames, cx, plural } from '../lib/util'
 import { LIKED, useLibrary } from '../state/library'
 import { useMeta } from '../state/meta'
-import { navigate, openMenu } from '../state/ui'
+import { navigate, openMenu, openMenuAt, toast } from '../state/ui'
 import { openSmartEditor } from './Local'
 
 const trackCard = (t: Track): Card => ({ kind: 'track', id: t.videoId, title: t.title, subtitle: artistNames(t), thumb: t.thumb, track: t })
@@ -24,7 +25,15 @@ export function HomeView(): ReactNode {
   const playlists = useMemo(() => allPlaylists.filter((p) => !hidden.includes(p.id)), [allPlaylists, hidden])
   const stats = useMeta((s) => s.stats)
   const known = useMeta((s) => s.known)
-  const { data: shelves, error, loading } = useAsync(() => yt.home(), [accountName])
+  // one of YouTube Music's moods ("Relax", "Workout", …), or the ordinary home page
+  const [mood, setMood] = useState<string | null>(null)
+  const { data: home, error, loading } = useAsync(() => yt.home(mood ?? undefined), [accountName, mood])
+  // the mood buttons only come with the ordinary page, so keep them while a mood is showing
+  const [chips, setChips] = useState<HomeChip[]>([])
+  useEffect(() => {
+    if (home && home.chips.length > 0) setChips(home.chips)
+  }, [home])
+  const shelves = home?.shelves
 
   const recent = useMemo(
     () =>
@@ -46,8 +55,17 @@ export function HomeView(): ReactNode {
         {greeting}
         {first ? `, ${first}` : ''}
       </h1>
-      {recent.length > 0 && <ShelfRow shelf={{ title: 'Jump back in', items: recent }} />}
-      {playlists.length > 0 && (
+      {chips.length > 0 && (
+        <div className="chips wrap">
+          {chips.map((c) => (
+            <button key={c.title} className={cx('chip', mood === c.params && 'on')} onClick={() => setMood(mood === c.params ? null : c.params)}>
+              {c.title}
+            </button>
+          ))}
+        </div>
+      )}
+      {!mood && recent.length > 0 && <ShelfRow shelf={{ title: 'Jump back in', items: recent }} />}
+      {!mood && playlists.length > 0 && (
         <ShelfRow
           shelf={{
             title: 'Your playlists',
@@ -165,6 +183,82 @@ export function LibraryView(): ReactNode {
   const shownPlaylists = playlists.filter((p) => !hiddenSet.has(p.id) && (!q || p.title.toLowerCase().includes(q)))
   const shownSmart = smart.filter((s) => !q || s.name.toLowerCase().includes(q))
 
+  // Choosing several playlists, to delete them together. Liked Music cannot be deleted, so it
+  // is never part of a selection.
+  const [choosing, setChoosing] = useState(false)
+  const [picked, setPicked] = useState<Set<string>>(() => new Set())
+  const [busy, setBusy] = useState(false)
+  const anchor = useRef<string | null>(null)
+  const choosable = shownPlaylists.filter((p) => p.id !== LIKED).map((p) => p.id)
+  const chosen = choosable.filter((id) => picked.has(id))
+
+  const stopChoosing = (): void => {
+    setChoosing(false)
+    setPicked(new Set())
+    anchor.current = null
+  }
+  const toggle = (id: string, range: boolean): void => {
+    setChoosing(true)
+    // Read the previous tile now: by the time React runs the update below, it has moved on.
+    const from = anchor.current ? choosable.indexOf(anchor.current) : -1
+    const to = choosable.indexOf(id)
+    setPicked((before) => {
+      const next = new Set(before)
+      if (range && from >= 0 && to >= 0) {
+        // Shift-click: everything between the last tile clicked and this one.
+        for (let i = Math.min(from, to); i <= Math.max(from, to); i++) next.add(choosable[i])
+      } else if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+    anchor.current = id
+  }
+  const removeChosen = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      const gone = await deletePlaylists(chosen)
+      if (gone.length > 0) stopChoosing()
+    } finally {
+      setBusy(false)
+    }
+  }
+  const pruneEmpty = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      const empty = await findEmptyPlaylists(choosable)
+      if (empty.length === 0) toast('None of these playlists are empty')
+      else await deletePlaylists(empty, { justRead: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+  const mergeChosen = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      if ((await mergePlaylists([chosen])) > 0) stopChoosing()
+    } finally {
+      setBusy(false)
+    }
+  }
+  const mergeSameNamed = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      const groups = sameNameGroups(choosable)
+      if (groups.length === 0) toast('No two of these playlists share a name')
+      else await mergePlaylists(groups)
+    } finally {
+      setBusy(false)
+    }
+  }
+  useEffect(() => {
+    if (!choosing) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') stopChoosing()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [choosing])
+
   return (
     <div className="view">
       <h1 className="page-title">Library</h1>
@@ -182,6 +276,21 @@ export function LibraryView(): ReactNode {
         </button>
         <button className="btn" onClick={openCompare}>
           <ArrowLeftRight size={15} /> Compare
+        </button>
+        <button className={cx('btn', choosing && 'on')} disabled={!signedIn || choosable.length === 0} title="Choose several playlists (or Ctrl-click one)" onClick={() => (choosing ? stopChoosing() : setChoosing(true))}>
+          <ListChecks size={15} /> {choosing ? 'Done' : 'Select'}
+        </button>
+        <button
+          className="btn"
+          disabled={!signedIn || busy || choosable.length === 0}
+          onClick={(e) =>
+            openMenuAt(e.currentTarget, [
+              { label: 'Merge same-named playlists…', icon: <Merge size={15} />, onClick: () => void mergeSameNamed() },
+              { label: 'Delete empty playlists…', icon: <Eraser size={15} />, onClick: () => void pruneEmpty() }
+            ])
+          }
+        >
+          <Eraser size={15} /> Tidy up <ChevronDown size={14} />
         </button>
       </div>
 
@@ -211,15 +320,41 @@ export function LibraryView(): ReactNode {
             <ListMusic size={22} /> {signedIn ? (q ? 'No playlists match.' : 'Your YouTube Music playlists will appear here.') : 'Sign in to see your playlists.'}
           </div>
         ) : (
-          <CardGrid
-            cards={shownPlaylists.map((p): Card => {
+          <div className="grid">
+            {shownPlaylists.map((p) => {
               const d = details[p.id]
-              const sub = d ? plural(d.tracks.length, 'song') : p.subtitle
-              return { kind: 'playlist', id: p.id, title: p.id === LIKED ? 'Liked Music' : p.title, subtitle: sub, thumb: p.thumb }
+              // No count for a playlist YouTube has not shown us: "0 songs" would be a guess.
+              const sub = d && d.found !== false ? plural(d.tracks.length, 'song') : p.subtitle
+              const card: Card = { kind: 'playlist', id: p.id, title: p.id === LIKED ? 'Liked Music' : p.title, subtitle: sub, thumb: p.thumb }
+              return (
+                <CardTile
+                  key={card.kind + card.id}
+                  card={card}
+                  pick={signedIn ? { active: choosing, picked: picked.has(p.id), locked: p.id === LIKED, toggle: (range) => toggle(p.id, range) } : undefined}
+                />
+              )
             })}
-          />
+          </div>
         )}
       </section>
+
+      {choosing && (
+        <div className="selection-bar">
+          <strong>{chosen.length} selected</strong>
+          <button className="btn small" onClick={() => setPicked(new Set(chosen.length === choosable.length ? [] : choosable))}>
+            {chosen.length === choosable.length ? 'Select none' : q ? 'Select all shown' : 'Select all'}
+          </button>
+          <button className="btn small" disabled={chosen.length < 2 || busy} title="Combine them into one playlist with every song once" onClick={() => void mergeChosen()}>
+            <Merge size={14} /> Merge
+          </button>
+          <button className="btn small danger" disabled={chosen.length === 0 || busy} onClick={() => void removeChosen()}>
+            <Trash2 size={14} /> Delete
+          </button>
+          <button className="icon-btn small" aria-label="Stop selecting" onClick={stopChoosing}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
     </div>
   )
 }

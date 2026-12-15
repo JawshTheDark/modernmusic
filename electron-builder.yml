@@ -19,8 +19,13 @@ extraResources:
     to: extension
   - from: build/icon.png
     to: icon.png
-  - from: native/visualizer_tap.exe
-    to: visualizer_tap.exe
+
+# modernmusic://open?url=<a YouTube Music link> starts the app with that link. (On Windows the
+# app registers the scheme itself when it runs; this covers the Linux launcher entry.)
+protocols:
+  - name: Modern Music link
+    schemes:
+      - modernmusic
 
 win:
   target:
@@ -28,6 +33,61 @@ win:
     - portable
   icon: build/icon.ico
   artifactName: ${productName}-${version}-${arch}.${ext}
+  # The per-app audio capture helper for the visualizer (Windows only; Linux uses the sound
+  # server's own per-stream recording instead).
+  extraResources:
+    - from: native/visualizer_tap.exe
+      to: visualizer_tap.exe
+
+linux:
+  target:
+    - AppImage
+    - deb
+    - pacman
+  executableName: modern-music
+  # Keeps the launcher entry, the window's app id and package.json's desktopName in step, so
+  # the desktop shows the running window under the app's own icon.
+  syncDesktopName: true
+  icon: build/icon.png
+  category: AudioVideo;Audio;Player
+  synopsis: Desktop player for YouTube Music Premium
+  maintainer: Jawsh
+  artifactName: modern-music-${version}-${arch}.${ext}
+
+deb:
+  packageName: modern-music
+  # The first Linux build went out under the project's folder name; let this one take its
+  # place cleanly on a machine that has it.
+  fpm:
+    - --replaces
+    - modernyoutube
+    - --conflicts
+    - modernyoutube
+  # pulseaudio-utils (pactl, parec) is what lets the visualizer hear this app's own audio;
+  # it works the same on PipeWire. The app runs without it, just with no live picture.
+  recommends:
+    - pulseaudio-utils
+    - libappindicator3-1
+
+# Arch Linux and relatives. The builder's own default list names packages Arch no longer has
+# (http-parser), which would make the package impossible to install, so the list is spelled
+# out: what the bundled browser engine needs, plus libpulse (pactl, parec) for the visualizer.
+pacman:
+  packageName: modern-music
+  depends:
+    - gtk3
+    - nss
+    - alsa-lib
+    - mesa
+    - libnotify
+    - libxss
+    - libxtst
+    - libsecret
+    - xdg-utils
+    - libpulse
+  fpm:
+    - --pacman-optional-depends
+    - "libappindicator-gtk3: tray icon"
 
 nsis:
   oneClick: false

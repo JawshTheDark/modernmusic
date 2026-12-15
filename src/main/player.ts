@@ -36,7 +36,9 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 export function chromeUserAgent(): string {
   const major = process.versions.chrome.split('.')[0]
-  return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`
+  // Say what Chrome itself says on this system, so the page sees a consistent browser.
+  const system = process.platform === 'linux' ? 'X11; Linux x86_64' : 'Windows NT 10.0; Win64; x64'
+  return `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`
 }
 
 export class PlayerHost {
@@ -232,11 +234,18 @@ export class PlayerHost {
     this.send({ type: 'web', visible: false })
   }
 
+  /** Loads YouTube Music's home page. YouTube often redirects on the way (a consent or
+   *  sign-in check), which Electron reports as the load being "aborted" even though the page
+   *  arrives; the page announces itself through dom-ready either way, so that is not an error. */
+  private async goHome(): Promise<void> {
+    await this.view.webContents.loadURL(HOME).catch(() => undefined)
+  }
+
   async signOut(): Promise<void> {
     this.setReady(false)
     this.loggedIn = false
     await this.ses.clearStorageData()
-    await this.view.webContents.loadURL(HOME)
+    await this.goHome()
   }
 
   reload(): void {
@@ -281,7 +290,7 @@ export class PlayerHost {
       // Reload to pick up the new session only when we are not already signed in — so the
       // extension's periodic token refreshes never interrupt playback. The live page sends
       // the refreshed cookies on its own next request.
-      if (!this.webVisible && !this.loggedIn) await this.view.webContents.loadURL(HOME)
+      if (!this.webVisible && !this.loggedIn) await this.goHome()
     }
     return applied
   }

@@ -29,8 +29,26 @@ function boot(): Promise<void> {
   booting ??= (async () => {
     await Promise.all([hydrateMeta(), hydrateLibrary(), hydratePlayer()])
     void refreshSpotify()
+    // A link from outside (the browser extension, a modernmusic:// link, the command line) is
+    // opened once the app is past its sign-in screens; until then it waits in the main process.
+    const takeLink = async (): Promise<void> => {
+      if (useLibrary.getState().phase !== 'ready') return
+      const link = await window.api.takeLink()
+      // clicked somewhere outside the app, so they want to hear it now
+      if (link) void openSharedLink(link, 'play')
+    }
+    useLibrary.subscribe((now, before) => {
+      if (now.phase === before.phase) return
+      // Links from the browser are only accepted while they can actually be opened.
+      void window.api.linksReady(now.phase === 'ready')
+      if (now.phase === 'ready') void takeLink()
+    })
     const onEvent = (event: AppEvent): void => {
       handlePlayerEvent(event)
+      if (event.type === 'open-link') {
+        void takeLink()
+        return
+      }
       if (event.type === 'linked') {
         // The extension handed over a session; the page reload that follows will sign us in.
         toast('Browser connected — signing in…')
@@ -44,6 +62,8 @@ function boot(): Promise<void> {
     const state = (await window.api.auth('state')) as { ready: boolean; loggedIn: boolean; webVisible: boolean }
     useUI.setState({ webVisible: state.webVisible })
     if (state.ready && useLibrary.getState().phase === 'boot') onEvent({ type: 'page', ready: true, loggedIn: state.loggedIn })
+    void window.api.linksReady(useLibrary.getState().phase === 'ready')
+    void takeLink()
   })()
   return booting
 }
@@ -275,6 +295,12 @@ function Connecting(): ReactNode {
 function LinkScreen(): ReactNode {
   const [info, setInfo] = useState<LinkInfo | null>(null)
   const [copied, setCopied] = useState(false)
+  const [pathCopied, setPathCopied] = useState<'chromium' | 'firefox' | null>(null)
+  const copyPath = (which: 'chromium' | 'firefox', path: string): void => {
+    void navigator.clipboard.writeText(path)
+    setPathCopied(which)
+    setTimeout(() => setPathCopied(null), 1500)
+  }
   useEffect(() => {
     let live = true
     void window.api.link('info').then((i) => live && setInfo(i as LinkInfo))
@@ -315,11 +341,29 @@ function LinkScreen(): ReactNode {
           <li>
             <Puzzle size={16} />
             <div>
-              <strong>Load the extension once.</strong> Open <code>chrome://extensions</code> in Chrome or Edge, turn on <em>Developer mode</em>, choose{' '}
-              <em>Load unpacked</em> and pick the <code>extension</code> folder.
+              <strong>Load the extension once.</strong> Open <code>chrome://extensions</code> in Chrome, Edge or another Chromium-based browser, turn on{' '}
+              <em>Developer mode</em>, choose <em>Load unpacked</em> and pick the <code>extension</code> folder.
               <button className="link-inline" onClick={() => void window.api.link('openFolder')}>
                 <ExternalLink size={13} /> Open that folder
               </button>
+              {info?.extensionPath && (
+                <button className="link-inline" title={info.extensionPath} onClick={() => copyPath('chromium', info.extensionPath)}>
+                  {pathCopied === 'chromium' ? <Check size={13} /> : <Copy size={13} />} {pathCopied === 'chromium' ? 'Path copied' : 'Copy its path'}
+                </button>
+              )}
+              <div className="link-alt">
+                <strong>Using Firefox?</strong> Open <code>about:debugging#/runtime/this-firefox</code>, choose <em>Load Temporary Add-on…</em> and pick{' '}
+                <code>modern-music-link-firefox.xpi</code>.
+                <button className="link-inline" onClick={() => void window.api.link('showFirefox')}>
+                  <ExternalLink size={13} /> Show that file
+                </button>
+                {info?.firefoxPath && (
+                  <button className="link-inline" title={info.firefoxPath} onClick={() => copyPath('firefox', info.firefoxPath)}>
+                    {pathCopied === 'firefox' ? <Check size={13} /> : <Copy size={13} />} {pathCopied === 'firefox' ? 'Path copied' : 'Copy its path'}
+                  </button>
+                )}
+                <div className="link-alt-note">Firefox forgets a temporary add-on when it closes. Load it again if this app ever asks you to connect.</div>
+              </div>
             </div>
           </li>
           <li>

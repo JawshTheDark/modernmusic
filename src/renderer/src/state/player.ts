@@ -133,13 +133,28 @@ export function playNext(tracks: Track[]): void {
   toast(list.length === 1 ? `“${list[0].title}” plays next` : `${list.length} songs play next`)
 }
 
-export function addToQueue(tracks: Track[]): void {
+export function addToQueue(tracks: Track[], options: { quiet?: boolean } = {}): void {
   const list = playable(tracks)
   if (list.length === 0) return
   const s = get()
   if (s.queue.length === 0) return playTracks(list)
   set({ queue: [...s.queue, ...toItems(list)] })
-  toast(list.length === 1 ? `Added “${list[0].title}” to the queue` : `Added ${list.length} songs to the queue`)
+  if (!options.quiet) toast(list.length === 1 ? `Added “${list[0].title}” to the queue` : `Added ${list.length} songs to the queue`)
+}
+
+/** Plays these straight away without throwing the queue away: they go in right after the
+ *  current song and playback jumps to the first of them. */
+export function playNow(tracks: Track[]): void {
+  const list = playable(tracks)
+  if (list.length === 0) return
+  const s = get()
+  if (s.queue.length === 0) return playTracks(list)
+  const queue = s.queue.slice()
+  const at = s.index + 1
+  queue.splice(at, 0, ...toItems(list))
+  errorStreak = 0
+  set({ queue })
+  start(at)
 }
 
 /** Insert at a queue position (used by drag and drop). */

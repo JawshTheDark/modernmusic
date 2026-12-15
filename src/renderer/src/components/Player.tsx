@@ -6,6 +6,7 @@ import {
   ChevronsRight,
   Gauge,
   Heart,
+  ThumbsDown,
   Infinity as InfinityIcon,
   ListMusic,
   ListPlus,
@@ -27,7 +28,7 @@ import {
 import { trackMenu } from '../lib/actions'
 import { endDrag, getDrag, startDrag } from '../lib/dnd'
 import { artistNames, cx, fmtTime } from '../lib/util'
-import { createPlaylist, setLiked, useLibrary } from '../state/library'
+import { createPlaylist, setDisliked, setLiked, useLibrary } from '../state/library'
 import {
   clearUpcoming,
   cycleRepeat,
@@ -47,7 +48,8 @@ import {
   toggleShuffle,
   usePlayer
 } from '../state/player'
-import { navigate, openMenu, openMenuAt, openVisual, toggleQueue, useUI, type MenuItem } from '../state/ui'
+import { navigate, openMenu, openMenuAt, openVisual, toast, toggleQueue, useUI, type MenuItem } from '../state/ui'
+import { droppedLinks, openSharedLink } from '../lib/share'
 import { Art } from './Basics'
 import { askText } from './Dialogs'
 
@@ -163,6 +165,7 @@ export function PlayerBar(): ReactNode {
   const muted = usePlayer((s) => s.muted)
   const ad = usePlayer((s) => s.ad)
   const liked = useLibrary((s) => (item ? !!s.liked[item.track.videoId] : false))
+  const disliked = useLibrary((s) => (item ? !!s.disliked[item.track.videoId] : false))
   const queueOpen = useUI((s) => s.queueOpen)
   const track = item?.track
   const busy = status === 'loading' || status === 'buffering'
@@ -201,6 +204,18 @@ export function PlayerBar(): ReactNode {
             </div>
             <button className={cx('like', liked && 'on')} aria-label={liked ? 'Remove like' : 'Like'} onClick={() => void setLiked(track, !liked)}>
               <Heart size={17} fill={liked ? 'currentColor' : 'none'} />
+            </button>
+            <button
+              className={cx('like', 'dislike', disliked && 'on')}
+              title={disliked ? 'Remove thumbs down' : 'Thumbs down — recommend it less, and skip it'}
+              aria-label={disliked ? 'Remove thumbs down' : 'Thumbs down'}
+              onClick={() => {
+                // like on YouTube Music: a thumbs down on the song that is playing moves on
+                if (!disliked) void setDisliked(track, true).then(() => useLibrary.getState().disliked[track.videoId] && next())
+                else void setDisliked(track, false)
+              }}
+            >
+              <ThumbsDown size={16} fill={disliked ? 'currentColor' : 'none'} />
             </button>
           </>
         ) : (
@@ -281,9 +296,27 @@ export function QueuePanel(): ReactNode {
     list.current?.querySelector('.q-item.current')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [currentUid])
 
-  const accepts = (): boolean => {
+  // Something dragged from inside the app is known in full; something dragged in from
+  // outside (a link from a browser or a chat) only shows what kind of thing it is until it
+  // is dropped.
+  const accepts = (e: React.DragEvent): boolean => {
     const kind = getDrag()?.kind
-    return kind === 'queue' || kind === 'tracks'
+    if (kind) return kind === 'queue' || kind === 'tracks'
+    const types = e.dataTransfer.types
+    return types.includes('text/uri-list') || types.includes('text/plain')
+  }
+
+  const dropLinks = (e: React.DragEvent, position: number): void => {
+    setDropAt(null)
+    const links = droppedLinks(e.dataTransfer)
+    if (links.length === 0) {
+      toast('That isn’t a music link this app can open', { kind: 'error' })
+      return
+    }
+    // one after another, so several links land in the order they were dragged
+    void (async () => {
+      for (let i = 0; i < links.length; i++) await openSharedLink(links[i], 'queue', position + i)
+    })()
   }
 
   const drop = (position: number): void => {
@@ -333,20 +366,22 @@ export function QueuePanel(): ReactNode {
         ref={list}
         className="queue-list"
         onDragOver={(e) => {
-          if (!accepts()) return
+          if (!accepts(e)) return
           e.preventDefault()
-          if (e.target === e.currentTarget) setDropAt(queue.length)
+          if (!getDrag()) e.dataTransfer.dropEffect = 'copy'
+          if (e.target === e.currentTarget || queue.length === 0) setDropAt(queue.length)
         }}
         onDragLeave={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropAt(null)
         }}
         onDrop={(e) => {
-          if (!accepts()) return
+          if (!accepts(e)) return
           e.preventDefault()
-          drop(dropAt ?? queue.length)
+          if (getDrag()) drop(dropAt ?? queue.length)
+          else dropLinks(e, dropAt ?? queue.length)
         }}
       >
-        {queue.length === 0 && <div className="queue-empty">Songs you play show up here. Drag songs in, or use “Play next” and “Add to queue”.</div>}
+        {queue.length === 0 && <div className="queue-empty">Songs you play show up here. Drag songs in — or a YouTube link from your browser — or use “Play next” and “Add to queue”.</div>}
         {queue.map((q, i) => (
           <div
             key={q.uid}
@@ -367,9 +402,10 @@ export function QueuePanel(): ReactNode {
               setDropAt(null)
             }}
             onDragOver={(e) => {
-              if (!accepts()) return
+              if (!accepts(e)) return
               e.preventDefault()
               e.stopPropagation()
+              if (!getDrag()) e.dataTransfer.dropEffect = 'copy'
               const rect = e.currentTarget.getBoundingClientRect()
               const position = e.clientY < rect.top + rect.height / 2 ? i : i + 1
               if (position !== dropAt) setDropAt(position)

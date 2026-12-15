@@ -40,6 +40,21 @@ export interface Card {
 export interface Shelf {
   title: string
   items: Card[]
+  /** the small line YouTube Music prints above some titles ("NEW ALBUM", "SIMILAR TO", your name) */
+  strapline?: string
+  /** the picture beside the heading (an artist, or your account) */
+  thumb?: string
+}
+
+/** One of the mood buttons across the top of the home page ("Relax", "Workout", …). */
+export interface HomeChip {
+  title: string
+  params: string
+}
+
+export interface HomePage {
+  chips: HomeChip[]
+  shelves: Shelf[]
 }
 
 export interface PlaylistSummary {
@@ -59,6 +74,9 @@ export interface PlaylistDetail extends PlaylistSummary {
   privacy?: string
   tracks: Track[]
   fetchedAt: number
+  /** false when YouTube answered without a playlist in it (no name, no songs): a playlist it
+   *  will not show, or one it has not finished creating. That is not the same as empty. */
+  found?: boolean
 }
 
 export interface AlbumDetail {
@@ -125,14 +143,19 @@ export interface YtApi {
   account(): Promise<Account>
   search(query: string, filter?: SearchFilter): Promise<SearchResults>
   suggest(input: string): Promise<string[]>
-  home(): Promise<Shelf[]>
+  /** the home page; `params` picks one of its moods */
+  home(params?: string): Promise<HomePage>
   libraryPlaylists(): Promise<PlaylistSummary[]>
   playlist(id: string): Promise<PlaylistDetail>
   album(id: string): Promise<AlbumDetail>
   artist(id: string): Promise<ArtistDetail>
   radio(videoId: string): Promise<Track[]>
   track(videoId: string): Promise<Track | null>
+  /** true when YouTube Music files this video as an audio track rather than a video */
+  isSong(videoId: string): Promise<boolean>
   like(videoId: string, liked: boolean): Promise<void>
+  /** thumbs down: tells YouTube not to recommend it (undone with `like(id, false)`) */
+  dislike(videoId: string): Promise<void>
   playlistAdd(id: string, videoIds: string[]): Promise<AddResult[]>
   playlistRemove(id: string, items: PlaylistEntryRef[]): Promise<void>
   playlistMove(id: string, moves: PlaylistMove[]): Promise<void>
@@ -160,6 +183,8 @@ export type AppEvent =
   | { type: 'audio'; bins: number[] | null; wave?: number[] | null }
   | { type: 'web'; visible: boolean }
   | { type: 'linked' }
+  /** a link arrived from outside the app; collect it with `takeLink` */
+  | { type: 'open-link' }
 
 export interface AppInfo {
   guest: boolean
@@ -189,6 +214,10 @@ export interface LinkInfo {
   linked: boolean
   /** the hidden page is currently signed in */
   signedIn: boolean
+  /** the folder to pick for "Load unpacked" in the browser */
+  extensionPath: string
+  /** the .xpi to pick for "Load Temporary Add-on" in Firefox */
+  firefoxPath: string
 }
 
 // ---------- Spotify (the user's own developer app) ----------
@@ -254,6 +283,8 @@ export type StoreName = 'meta' | 'library' | 'session' | 'link'
 
 /** What the preload script exposes on `window.api`. */
 export interface Bridge {
+  /** the operating system the app is running on ('win32', 'linux', …) */
+  platform: string
   yt(method: string, ...args: unknown[]): Promise<unknown>
   player(command: string, ...args: unknown[]): Promise<unknown>
   auth(command: string, ...args: unknown[]): Promise<unknown>
@@ -266,5 +297,10 @@ export interface Bridge {
   writeStore(name: StoreName, data: unknown): Promise<void>
   info(): Promise<AppInfo>
   openExternal(url: string): Promise<void>
+  /** the link waiting to be opened (from the browser extension, a modernmusic:// link or the
+   *  command line), if any; it is handed over once */
+  takeLink(): Promise<string | null>
+  /** tells the main process whether a link from the browser could be opened right now */
+  linksReady(ready: boolean): Promise<void>
   onEvent(listener: (event: AppEvent) => void): () => void
 }

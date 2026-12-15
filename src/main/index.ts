@@ -8,6 +8,8 @@ import { createYt } from './yt'
 import { LinkServer } from './link'
 import { readStore, writeStore } from './store'
 import { createSpotify } from './spotify'
+import { startLinuxViz } from './viz-linux'
+import { buildFirefoxAddon, FIREFOX_ADDON_FILE } from './firefox'
 import type { AppEvent, AppInfo, LinkCookie, LinkInfo, NowPlayingMeta, SharedLinkInfo, SpotifyApi, YtApi } from '../shared/types'
 
 // Development switches (ignored in a packaged build).
@@ -29,6 +31,7 @@ let yt: YtApi | null = null
 let link: LinkServer | null = null
 let tray: Tray | null = null
 let vizProc: ChildProcess | null = null
+let vizStop: (() => void) | null = null
 let spotify: SpotifyApi | null = null
 
 const EVENT_TYPES = new Set(['state', 'tick', 'ended', 'error', 'media', 'audio'])
@@ -37,9 +40,39 @@ function send(event: AppEvent): void {
   if (win && !win.isDestroyed()) win.webContents.send('event', event)
 }
 
-/** Where the companion extension's unpacked files live. */
-function extensionDir(): string {
+const LINUX = process.platform === 'linux'
+
+/** Where the companion extension's unpacked files ship. */
+function bundledExtensionDir(): string {
   return app.isPackaged ? join(process.resourcesPath, 'extension') : join(app.getAppPath(), 'extension')
+}
+
+/** The folder the user loads into their browser. On Linux the shipped copy is no good for
+ *  that: an AppImage is mounted at a different temporary path on every launch, and the browser
+ *  reads an unpacked extension from its folder each time it starts. So the extension is copied
+ *  into the user's own data folder, which stays put, and refreshed on every launch. */
+async function extensionDir(): Promise<string> {
+  const bundled = bundledExtensionDir()
+  if (!LINUX || !app.isPackaged) return bundled
+  const stable = join(app.getPath('userData'), 'extension')
+  try {
+    await fs.cp(bundled, stable, { recursive: true, force: true })
+    return stable
+  } catch {
+    return bundled
+  }
+}
+
+/** The Firefox edition of the extension: a single .xpi in the user's data folder, made from
+ *  the bundled extension so the two can never drift apart (see firefox.ts). */
+async function firefoxAddonPath(): Promise<string> {
+  const file = join(app.getPath('userData'), 'firefox', FIREFOX_ADDON_FILE)
+  try {
+    await buildFirefoxAddon(bundledExtensionDir(), file)
+  } catch {
+    /* keep whatever was built before */
+  }
+  return file
 }
 
 function iconPath(): string {
@@ -57,11 +90,51 @@ function media(action: 'next' | 'prev' | 'playpause'): void {
   send({ type: 'media', action })
 }
 
+// ---- links handed to the app from outside ----
+//
+// No desktop system lets an app claim one website's links (only a browser receives https
+// links), so YouTube Music links reach the app three other ways: the companion extension
+// passes on the ones the browser is about to open, the system starts the app for
+// `modernmusic://open?url=…` links, and a link can be given on the command line.
+
+const SCHEME = 'modernmusic'
+const LINK_HOST = /^(music\.youtube\.com|www\.youtube\.com|m\.youtube\.com|youtube\.com|youtu\.be|song\.link|album\.link|odesli\.co)$/i
+/** song.link pages: the "opens anywhere" links this app shares, and the same for albums. */
+const SONG_LINK_HOST = /^(song\.link|album\.link|odesli\.co)$/i
+let pendingLink: string | null = null
+/** whether the interface is past its sign-in screens and can open a link right now */
+let takingLinks = false
+
+/** The music link inside whatever arrived, or null. This comes from outside the app, so only
+ *  https links to YouTube's own sites and song.link get through, and the interface only ever
+ *  uses them to look up a song, album, artist or playlist. */
+function incomingLink(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > 2000) return null
+  try {
+    let u = new URL(raw)
+    if (u.protocol === SCHEME + ':') u = new URL(u.searchParams.get('url') ?? '')
+    return u.protocol === 'https:' && LINK_HOST.test(u.hostname) ? u.href : null
+  } catch {
+    return null
+  }
+}
+
+const linkFromArgs = (argv: string[]): string | null => argv.slice(1).map(incomingLink).find((link) => link !== null) ?? null
+
+/** Holds the link until the interface collects it (it may still be starting up). */
+function deliverLink(link: string): void {
+  pendingLink = link
+  send({ type: 'open-link' })
+  showWindow()
+}
+
 /** A tray icon with transport controls, plus global media-key shortcuts that work when the
  *  app is in the background. */
 function setupTrayAndShortcuts(): void {
   try {
-    const img = nativeImage.createFromPath(iconPath()).resize({ width: 16, height: 16 })
+    // Linux panels draw tray icons larger than the Windows notification area does.
+    const size = LINUX ? 24 : 16
+    const img = nativeImage.createFromPath(iconPath()).resize({ width: size, height: size })
     tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img)
     tray.setToolTip('Modern Music')
     tray.setContextMenu(
@@ -80,9 +153,16 @@ function setupTrayAndShortcuts(): void {
   } catch {
     /* tray may be unavailable */
   }
-  globalShortcut.register('MediaPlayPause', () => media('playpause'))
-  globalShortcut.register('MediaNextTrack', () => media('next'))
-  globalShortcut.register('MediaPreviousTrack', () => media('prev'))
+  // On Linux desktops the media keys usually arrive through the desktop's own media controls
+  // (MPRIS), which the player page answers by itself; these shortcuts cover the rest, and may
+  // simply be refused where the desktop keeps the keys.
+  try {
+    globalShortcut.register('MediaPlayPause', () => media('playpause'))
+    globalShortcut.register('MediaNextTrack', () => media('next'))
+    globalShortcut.register('MediaPreviousTrack', () => media('prev'))
+  } catch {
+    /* shortcuts unavailable */
+  }
 }
 
 /** Music sites whose shared links the app will read a preview from. */
@@ -115,6 +195,15 @@ function vizExe(): string {
 /** Start the helper capturing this app's own audio (process-tree loopback) and forward the
  *  spectrum + waveform it prints to the renderer. */
 function startViz(): void {
+  if (LINUX) {
+    // No helper program on Linux: the sound server can record one app's stream (viz-linux.ts).
+    vizStop ??= startLinuxViz({
+      pids: () => [process.pid, ...app.getAppMetrics().map((m) => m.pid)],
+      appName: app.getName(),
+      onFrame: (bins, wave) => send({ type: 'audio', bins, wave })
+    })
+    return
+  }
   if (vizProc || process.platform !== 'win32') return
   try {
     const proc = spawn(vizExe(), [String(process.pid)], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
@@ -144,6 +233,10 @@ function startViz(): void {
 }
 
 function stopViz(): void {
+  if (vizStop) {
+    vizStop()
+    vizStop = null
+  }
   if (vizProc) {
     try {
       vizProc.kill()
@@ -184,6 +277,7 @@ function createWindow(): void {
   })
   win.once('ready-to-show', () => win?.show())
   win.on('closed', () => {
+    takingLinks = false
     link?.stop()
     stopViz()
     win = null
@@ -205,7 +299,23 @@ function createWindow(): void {
     link = new LinkServer({
       code,
       onCookies: (cookies: LinkCookie[]) => host.applyCookies(cookies),
-      onLinked: () => send({ type: 'linked' })
+      onLinked: () => send({ type: 'linked' }),
+      onOpen: async (url) => {
+        const found = incomingLink(url)
+        // On a sign-in screen the link could only wait unseen, so leave it with the browser.
+        if (!found || !takingLinks) return false
+        // YouTube Music and song.link links are always taken. A plain YouTube link is taken
+        // only when it is a song — a shared song often arrives that way (Discord's preview
+        // card links to youtube.com) — and anything else on YouTube is left for the browser.
+        const u = new URL(found)
+        if (u.hostname !== 'music.youtube.com' && !SONG_LINK_HOST.test(u.hostname)) {
+          const id = u.hostname === 'youtu.be' ? u.pathname.slice(1) : u.searchParams.get('v')
+          if (!id || !/^[\w-]{11}$/.test(id) || !yt) return false
+          if (!(await yt.isSong(id).catch(() => false))) return false
+        }
+        deliverLink(found)
+        return true
+      }
     })
     await link.start()
   })
@@ -284,7 +394,9 @@ function registerIpc(): void {
           code: link ? (await pairingCode()) : '',
           port: link?.port ?? 0,
           linked: link?.linked ?? false,
-          signedIn: host.state().loggedIn
+          signedIn: host.state().loggedIn,
+          extensionPath: await extensionDir(),
+          firefoxPath: await firefoxAddonPath()
         }
         return info
       }
@@ -292,7 +404,9 @@ function registerIpc(): void {
         if (link) link.linked = false
         return host.signOut()
       case 'openFolder':
-        return shell.openPath(extensionDir())
+        return shell.openPath(await extensionDir())
+      case 'showFirefox':
+        return shell.showItemInFolder(await firefoxAddonPath())
       default:
         throw new Error('Unknown link command: ' + command)
     }
@@ -389,7 +503,21 @@ function registerIpc(): void {
   })
   ipcMain.handle('app:open', (event, url: string) => {
     fromApp(event)
-    if (typeof url === 'string' && /^https:\/\/(music\.youtube\.com|www\.youtube\.com|open\.spotify\.com|developer\.spotify\.com)\//.test(url)) void shell.openExternal(url)
+    if (typeof url !== 'string' || !/^https:\/\/(music\.youtube\.com|www\.youtube\.com|open\.spotify\.com|developer\.spotify\.com)\//.test(url)) return
+    // The companion extension sends YouTube Music links back to this app. One the app opens
+    // itself is meant for the browser, so it is marked for the extension to leave alone.
+    const marked = url.startsWith('https://music.youtube.com/') && !url.includes('#') ? url + '#in-browser' : url
+    void shell.openExternal(marked)
+  })
+  ipcMain.handle('app:linksReady', (event, ready: unknown) => {
+    fromApp(event)
+    takingLinks = ready === true
+  })
+  ipcMain.handle('app:takeLink', (event): string | null => {
+    fromApp(event)
+    const link = pendingLink
+    pendingLink = null
+    return link
   })
 
   // Playback events from the controller inside the YouTube Music page. That page is not ours,
@@ -412,12 +540,19 @@ function registerIpc(): void {
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
     if (!win) return
-    if (win.isMinimized()) win.restore()
-    win.focus()
+    // Started again with a link (a modernmusic:// link, or one on the command line): open it
+    // in the copy that is already running.
+    const link = linkFromArgs(argv)
+    if (link) deliverLink(link)
+    else showWindow()
   })
+  pendingLink = linkFromArgs(process.argv)
   void app.whenReady().then(() => {
+    // Ask the system to start this app for modernmusic:// links. (Not from a development
+    // run, which would register the bare Electron binary.)
+    if (app.isPackaged) app.setAsDefaultProtocolClient(SCHEME)
     registerIpc()
     createWindow()
     setupTrayAndShortcuts()

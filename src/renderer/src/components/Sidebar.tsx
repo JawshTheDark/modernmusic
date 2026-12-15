@@ -71,7 +71,8 @@ const asCard = (p: PlaylistSummary): Card => ({ kind: 'playlist', id: p.id, titl
 function PlaylistRow(props: { playlist: PlaylistSummary }): ReactNode {
   const p = props.playlist
   const active = useUI((s) => s.route.name === 'playlist' && s.route.id === p.id)
-  const count = useLibrary((s) => s.details[p.id]?.tracks.length)
+  // No count for a playlist YouTube has not shown us: "0 songs" would be a guess.
+  const count = useLibrary((s) => (s.details[p.id]?.found === false ? undefined : s.details[p.id]?.tracks.length))
   const editable = useLibrary((s) => s.details[p.id]?.editable)
   const [over, setOver] = useState(false)
   const key = 'pl:' + p.id

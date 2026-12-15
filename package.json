@@ -4,6 +4,8 @@
   "version": "0.1.0",
   "description": "A modern desktop player for YouTube Music Premium with better playlists",
   "author": "Jawsh",
+  "homepage": "https://modern-music.invalid",
+  "desktopName": "modern-music.desktop",
   "private": true,
   "main": "./out/main/index.js",
   "scripts": {
@@ -12,7 +14,8 @@
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit",
     "dist": "electron-vite build && electron-builder --win",
-    "dist:dir": "electron-vite build && electron-builder --win --dir"
+    "dist:dir": "electron-vite build && electron-builder --win --dir",
+    "dist:linux": "electron-vite build && electron-builder --linux"
   },
   "devDependencies": {
     "@tanstack/react-virtual": "^3.14.31",

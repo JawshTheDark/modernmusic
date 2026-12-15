@@ -173,6 +173,13 @@ p {
   -webkit-app-region: drag;
 }
 
+/* Linux draws its window buttons at the size, and on the side, that the desktop theme chooses,
+   so leave exactly the room the window reports instead of a fixed gap. */
+.platform-linux .titlebar {
+  padding-left: calc(16px + env(titlebar-area-x, 0px));
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)) + 12px);
+}
+
 .titlebar button,
 .titlebar input,
 .titlebar .search {
@@ -384,6 +391,16 @@ p {
 
 .btn.danger:hover:not(:disabled) {
   background: rgba(255, 107, 107, 0.16);
+}
+
+/* a button that switches a mode on, while that mode is on */
+.like.dislike.on {
+  color: var(--muted);
+}
+
+.btn.on {
+  background: var(--text);
+  color: #111;
 }
 
 .link-btn {
@@ -911,6 +928,7 @@ textarea.input {
 
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin: 0 0 10px;
@@ -1205,6 +1223,28 @@ textarea.input {
   font-weight: 700;
   letter-spacing: -0.01em;
   margin: 0 0 12px;
+}
+
+.shelf-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 12px;
+}
+
+.shelf-title h2 {
+  margin: 0;
+}
+
+.shelf-strap {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.chips.wrap {
+  flex-wrap: wrap;
 }
 
 .shelf-head {
@@ -1820,6 +1860,46 @@ textarea.input {
 .card-play:focus-visible {
   opacity: 1;
   transform: none;
+}
+
+/* Choosing several tiles at once (the library's Select mode). */
+.card.picked,
+.card.picked:hover {
+  background: rgba(255, 77, 109, 0.16);
+}
+
+.card.picked .card-art .art {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.card.locked {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.card.locked:hover {
+  background: transparent;
+}
+
+.card-check {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: rgba(10, 10, 15, 0.6);
+  border: 2px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.card-check.on {
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .card-title {
@@ -2442,6 +2522,50 @@ textarea.input {
   line-height: 1.5;
 }
 
+/* What a bulk delete is about to remove: every playlist by name, with what it holds. */
+.bulk-confirm p {
+  margin: 0 0 8px;
+}
+
+.bulk-warn {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.bulk-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 4px 0;
+  max-height: 240px;
+  overflow-y: auto;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.bulk-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 5px 12px;
+}
+
+.bulk-name {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bulk-count {
+  flex: none;
+  color: var(--faint);
+}
+
+.bulk-count.full,
+.bulk-count.unread {
+  color: var(--danger);
+}
+
 .modal-foot {
   display: flex;
   align-items: center;
@@ -2654,6 +2778,23 @@ textarea.input {
 
 .link-inline:hover {
   text-decoration: underline;
+}
+
+.link-inline + .link-inline {
+  margin-left: 14px;
+}
+
+/* the same step for a different browser, under the main instructions */
+.link-alt {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.link-alt-note {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--faint);
 }
 
 /* ---------- Spotify: connect and copy playlists ---------- */

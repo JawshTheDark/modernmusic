@@ -48,29 +48,49 @@ export function Notice(props: { title: string; children?: ReactNode; action?: Re
 
 // ---------- tiles ----------
 
-export function CardTile(props: { card: Card }): ReactNode {
-  const { card } = props
+/** Lets a grid of tiles be used for choosing several of them. While `active`, a click ticks the
+ *  tile instead of opening it; Ctrl-click ticks one at any time. */
+export interface TilePick {
+  active: boolean
+  picked: boolean
+  /** this tile cannot be chosen (it still shows, dimmed, while choosing) */
+  locked?: boolean
+  toggle: (range: boolean) => void
+}
+
+export function CardTile(props: { card: Card; pick?: TilePick }): ReactNode {
+  const { card, pick } = props
+  const choosing = !!pick?.active
+  const open = (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }): void => {
+    if (pick && !pick.locked && (choosing || e.ctrlKey || e.metaKey)) pick.toggle(e.shiftKey)
+    else if (!choosing) openCard(card)
+  }
   return (
     <div
-      className={cx('card', 'kind-' + card.kind)}
-      role="button"
+      className={cx('card', 'kind-' + card.kind, choosing && 'choosing', pick?.picked && 'picked', choosing && pick?.locked && 'locked')}
+      role={choosing ? 'checkbox' : 'button'}
+      aria-checked={choosing ? !!pick?.picked : undefined}
       tabIndex={0}
-      onClick={() => openCard(card)}
-      onKeyDown={(e) => e.key === 'Enter' && openCard(card)}
-      onContextMenu={(e) => openMenu(e, cardMenu(card))}
+      onClick={open}
+      onKeyDown={(e) => (e.key === 'Enter' || (choosing && e.key === ' ')) && (e.preventDefault(), open(e))}
+      onContextMenu={(e) => (choosing ? e.preventDefault() : openMenu(e, cardMenu(card)))}
     >
       <div className="card-art">
         <Art src={card.thumb} size={220} fluid round={card.kind === 'artist'} />
-        <button
-          className="card-play"
-          aria-label={'Play ' + card.title}
-          onClick={(e) => {
-            e.stopPropagation()
-            void playCard(card, 'play')
-          }}
-        >
-          <Play size={20} fill="currentColor" />
-        </button>
+        {choosing ? (
+          !pick?.locked && <span className={cx('card-check', pick?.picked && 'on')}>{pick?.picked && <Check size={16} strokeWidth={3} />}</span>
+        ) : (
+          <button
+            className="card-play"
+            aria-label={'Play ' + card.title}
+            onClick={(e) => {
+              e.stopPropagation()
+              void playCard(card, 'play')
+            }}
+          >
+            <Play size={20} fill="currentColor" />
+          </button>
+        )}
       </div>
       <div className="card-title" title={card.title}>
         {card.title}
@@ -117,7 +137,17 @@ export function ShelfRow(props: { shelf: Shelf }): ReactNode {
 
   return (
     <section className="shelf">
-      <h2>{props.shelf.title}</h2>
+      {props.shelf.strapline || props.shelf.thumb ? (
+        <div className="shelf-title">
+          {props.shelf.thumb && <Art src={props.shelf.thumb} size={44} round />}
+          <div>
+            {props.shelf.strapline && <div className="shelf-strap">{props.shelf.strapline}</div>}
+            <h2>{props.shelf.title}</h2>
+          </div>
+        </div>
+      ) : (
+        <h2>{props.shelf.title}</h2>
+      )}
       <div className="shelf-wrap">
         {edges.left && (
           <button className="shelf-arrow left" aria-label="Scroll left" onClick={() => scroll(-1)}>

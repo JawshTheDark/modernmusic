@@ -13,6 +13,8 @@ import type {
   ArtistDetail,
   ArtistRef,
   Card,
+  HomeChip,
+  HomePage,
   PlaylistDetail,
   PlaylistEntryRef,
   PlaylistMove,
@@ -255,7 +257,15 @@ function parseShelves(node: J): Shelf[] {
         }
       }
     }
-    if (title && items.length > 0) shelves.push({ title, items })
+    if (title && items.length > 0) {
+      const head = shelf.header?.musicCarouselShelfBasicHeaderRenderer
+      const row: Shelf = { title, items }
+      const strapline = text(head?.strapline)
+      if (strapline) row.strapline = strapline
+      const thumb = thumbOf(head?.thumbnail)
+      if (thumb) row.thumb = thumb
+      shelves.push(row)
+    }
   }
   return shelves
 }
@@ -416,16 +426,26 @@ export function createYt(transport: Transport): YtApi {
         .slice(0, 8)
     },
 
-    async home(): Promise<Shelf[]> {
-      let res = await api('browse', { browseId: 'FEmusic_home' })
+    async home(params?: string): Promise<HomePage> {
+      let res = await api('browse', params ? { browseId: 'FEmusic_home', params } : { browseId: 'FEmusic_home' })
+      const chips: HomeChip[] = []
+      for (const chip of findAll(res, 'chipCloudChipRenderer')) {
+        const title = text(chip.text)
+        const to = chip.navigationEndpoint?.browseEndpoint
+        if (title && to?.browseId === 'FEmusic_home' && typeof to.params === 'string' && !chips.some((c) => c.title === title)) chips.push({ title, params: to.params })
+      }
       const shelves = parseShelves(res)
-      for (let page = 0; page < 2; page++) {
-        const legacy = findFirst(res, 'nextContinuationData')?.continuation
-        if (!legacy) break
-        res = await more('browse', { token: legacy, legacy: true })
+      // YouTube Music's home page arrives a few rows at a time; keep going to the end of it
+      // (it runs to four or five instalments), so the lower rows are not cut off.
+      for (let page = 0; page < 8; page++) {
+        const token = nextToken(res)
+        if (!token) break
+        res = await more('browse', token)
         shelves.push(...parseShelves(res))
       }
-      return shelves
+      // the same row can come round twice; keep the first of each
+      const seen = new Set<string>()
+      return { chips, shelves: shelves.filter((s) => (seen.has(s.title) ? false : (seen.add(s.title), true))) }
     },
 
     async libraryPlaylists(): Promise<PlaylistSummary[]> {
@@ -495,7 +515,8 @@ export function createYt(transport: Transport): YtApi {
         editable: !!editableHeader,
         privacy: editableHeader?.editHeader?.musicPlaylistEditHeaderRenderer?.privacy,
         tracks,
-        fetchedAt: Date.now()
+        fetchedAt: Date.now(),
+        found: tracks.length > 0 || !!text(header.title)
       }
     },
 
@@ -565,6 +586,23 @@ export function createYt(transport: Transport): YtApi {
     async track(videoId: string): Promise<Track | null> {
       const queue = await watchQueue(videoId)
       return queue.find((t) => t.videoId === videoId) ?? queue[0] ?? null
+    },
+
+    /** Whether YouTube Music files this video as an audio track (the "Artist - Topic" uploads
+     *  behind its songs) rather than a music video or an ordinary YouTube video. Used to
+     *  decide whether a plain youtube.com link is a song that belongs in this app. */
+    async isSong(videoId: string): Promise<boolean> {
+      const res = await api('next', { videoId, playlistId: 'RDAMVM' + videoId, isAudioOnly: true, enablePersistentPlaylistPanel: true })
+      for (const v of findAll(res, 'playlistPanelVideoRenderer')) {
+        if (v?.videoId === videoId) return findFirst(v.navigationEndpoint, 'musicVideoType') === AUDIO_TRACK
+      }
+      return false
+    },
+
+    /** Thumbs down. YouTube stops recommending the song and drops any like; removing the
+     *  rating again is the same call that removes a like. */
+    async dislike(videoId: string): Promise<void> {
+      await api('like/dislike', { target: { videoId } })
     },
 
     async like(videoId: string, liked: boolean): Promise<void> {

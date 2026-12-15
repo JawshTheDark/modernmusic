@@ -30,6 +30,8 @@ export interface LinkOptions {
   code: string
   onCookies: (cookies: LinkCookie[]) => Promise<number>
   onLinked: () => void
+  /** A link the browser was about to open; returns whether the app took it. */
+  onOpen: (url: string) => boolean | Promise<boolean>
 }
 
 export class LinkServer {
@@ -157,6 +159,20 @@ export class LinkServer {
           this.options.onLinked()
         }
         send(200, { ok: true, applied })
+        return
+      }
+
+      // The extension passing on a YouTube Music link instead of letting the browser open it.
+      // Signed with the pairing code like a hand-off, so only the paired extension can do it.
+      if (req.method === 'POST' && url === '/open') {
+        const body = (await this.readBody(req)) as { nonce?: unknown; cnonce?: unknown; cmac?: unknown; url?: unknown }
+        if (!this.validNonce(body.nonce) || typeof body.cnonce !== 'string' || typeof body.cmac !== 'string' || typeof body.url !== 'string') {
+          return send(400, { error: 'bad request' })
+        }
+        const expected = hmac(this.options.code, `open.${body.cnonce}.${body.nonce}.${body.url}`)
+        if (!safeEqual(expected, body.cmac)) return send(401, { error: 'pairing code does not match' })
+        this.nonces.delete(body.nonce as string)
+        send(200, { ok: await this.options.onOpen(body.url) })
         return
       }
 

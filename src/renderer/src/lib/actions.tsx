@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Heart,
   HeartOff,
+  ThumbsDown,
   ListEnd,
   ListPlus,
   ListStart,
@@ -21,7 +22,7 @@ import {
 } from 'lucide-react'
 import type { Card, Track } from '../../../shared/types'
 import { askText } from '../components/Dialogs'
-import { addToPlaylist, createPlaylist, editablePlaylists, LIKED, loadPlaylist, removeFromPlaylist, setLiked, useLibrary } from '../state/library'
+import { addToPlaylist, createPlaylist, editablePlaylists, LIKED, loadPlaylist, removeFromPlaylist, setDisliked, setLiked, useLibrary } from '../state/library'
 import { addTag, setTag, useMeta } from '../state/meta'
 import { addToQueue, playNext, playTracks, startMix } from '../state/player'
 import { navigate, toast, type MenuItem } from '../state/ui'
@@ -100,6 +101,12 @@ export function trackMenu(tracks: Track[], ctx: { playlistId?: string; editable?
       label: liked ? 'Remove like' : 'Like',
       icon: liked ? <HeartOff size={I} /> : <Heart size={I} />,
       onClick: () => void setLiked(one, !liked)
+    })
+    const disliked = !!useLibrary.getState().disliked[one.videoId]
+    items.push({
+      label: disliked ? 'Remove thumbs down' : 'Thumbs down',
+      icon: <ThumbsDown size={I} />,
+      onClick: () => void setDisliked(one, !disliked)
     })
     const album = one.album
     const artist = one.artists.find((a) => a.id)

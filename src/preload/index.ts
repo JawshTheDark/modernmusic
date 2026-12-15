@@ -4,6 +4,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { AppEvent, Bridge } from '../shared/types'
 
 const bridge: Bridge = {
+  platform: process.platform,
   yt: (method, ...args) => ipcRenderer.invoke('yt', method, args),
   player: (command, ...args) => ipcRenderer.invoke('player', command, args),
   auth: (command, ...args) => ipcRenderer.invoke('auth', command, args),
@@ -16,6 +17,8 @@ const bridge: Bridge = {
   writeStore: (name, data) => ipcRenderer.invoke('store:write', name, data),
   info: () => ipcRenderer.invoke('app:info'),
   openExternal: (url) => ipcRenderer.invoke('app:open', url),
+  takeLink: () => ipcRenderer.invoke('app:takeLink'),
+  linksReady: (ready) => ipcRenderer.invoke('app:linksReady', ready),
   onEvent: (listener) => {
     const handler = (_event: unknown, payload: AppEvent): void => listener(payload)
     ipcRenderer.on('event', handler)

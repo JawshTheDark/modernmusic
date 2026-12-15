@@ -26,6 +26,8 @@ interface LibraryState {
   failed: Record<string, string>
   sync: { done: number; total: number } | null
   liked: Record<string, true>
+  /** songs given a thumbs down. YouTube offers no list of these, so the app remembers its own. */
+  disliked: Record<string, true>
 }
 
 export const useLibrary = create<LibraryState>(() => ({
@@ -38,7 +40,8 @@ export const useLibrary = create<LibraryState>(() => ({
   loading: {},
   failed: {},
   sync: null,
-  liked: {}
+  liked: {},
+  disliked: {}
 }))
 const set = useLibrary.setState
 const get = useLibrary.getState
@@ -51,13 +54,14 @@ const likedMap = (detail: PlaylistDetail | undefined): Record<string, true> => {
 
 export async function hydrateLibrary(): Promise<void> {
   const [saved, info] = await Promise.all([window.api.readStore('library'), window.api.info()])
-  const data = saved as { playlists?: PlaylistSummary[]; details?: Record<string, PlaylistDetail>; allowNonPremium?: boolean } | null
+  const data = saved as { playlists?: PlaylistSummary[]; details?: Record<string, PlaylistDetail>; allowNonPremium?: boolean; disliked?: Record<string, true> } | null
   set({
     guest: info.guest,
     playlists: data?.playlists ?? [],
     details: data?.details ?? {},
     allowNonPremium: data?.allowNonPremium ?? false,
-    liked: likedMap(data?.details?.[LIKED])
+    liked: likedMap(data?.details?.[LIKED]),
+    disliked: data?.disliked ?? {}
   })
   // Only the user's own library is cached on disk, not every playlist they happen to open.
   useLibrary.subscribe(
@@ -65,7 +69,7 @@ export async function hydrateLibrary(): Promise<void> {
       const s = get()
       const details: Record<string, PlaylistDetail> = {}
       for (const p of s.playlists) if (s.details[p.id]) details[p.id] = s.details[p.id]
-      void window.api.writeStore('library', { playlists: s.playlists, details, allowNonPremium: s.allowNonPremium })
+      void window.api.writeStore('library', { playlists: s.playlists, details, allowNonPremium: s.allowNonPremium, disliked: s.disliked })
     }, 1200)
   )
 }
@@ -109,7 +113,7 @@ export function showLink(): void {
 }
 
 export async function signOut(): Promise<void> {
-  set({ phase: 'boot', account: null, playlists: [], details: {}, liked: {}, allowNonPremium: false })
+  set({ phase: 'boot', account: null, playlists: [], details: {}, liked: {}, disliked: {}, allowNonPremium: false })
   await window.api.link('unlink')
 }
 
@@ -128,6 +132,10 @@ export function loadPlaylist(id: string, force = false): Promise<PlaylistDetail 
   const job = yt
     .playlist(id)
     .then((detail) => {
+      // YouTube sometimes answers with no playlist at all — for one it will not show, or one
+      // it has not finished creating. That must not replace a good copy with an empty one.
+      const cached = get().details[id]
+      if (detail.found === false && cached && cached.found !== false) throw new Error('YouTube did not show this playlist')
       let fixed = detail
       set((s) => {
         const failed = { ...s.failed }
@@ -176,7 +184,9 @@ export async function refreshLibrary(force = false): Promise<void> {
     const now = Date.now()
     const todo = playlists.filter((p) => {
       const d = get().details[p.id]
-      return force || !d || now - d.fetchedAt > STALE_MS
+      // A copy that says "no songs" is always read again: it costs next to nothing when true,
+      // and it may be the snapshot of a playlist taken before YouTube had filled it.
+      return force || !d || d.tracks.length === 0 || now - d.fetchedAt > STALE_MS
     })
     if (todo.length === 0) return
     let done = 0
@@ -223,6 +233,8 @@ export async function setLiked(track: Track, liked: boolean): Promise<void> {
   const map = { ...before.liked }
   if (liked) map[track.videoId] = true
   else delete map[track.videoId]
+  const disliked = { ...before.disliked }
+  if (liked) delete disliked[track.videoId]
   const detail = before.details[LIKED]
   const details = detail
     ? {
@@ -233,12 +245,42 @@ export async function setLiked(track: Track, liked: boolean): Promise<void> {
         }
       }
     : before.details
-  set({ liked: map, details })
+  set({ liked: map, details, disliked })
   try {
     await yt.like(track.videoId, liked)
   } catch (err) {
-    set({ liked: before.liked, details: before.details })
+    set({ liked: before.liked, details: before.details, disliked: before.disliked })
     toast('Could not update like: ' + errText(err), { kind: 'error' })
+  }
+}
+
+/** Thumbs down (or taking it back). A thumbs down also removes the like, as it does on YouTube. */
+export async function setDisliked(track: Track, disliked: boolean): Promise<void> {
+  if (!isSignedIn()) {
+    toast('Sign in to rate songs', { kind: 'error' })
+    return
+  }
+  const before = get()
+  const map = { ...before.disliked }
+  if (disliked) map[track.videoId] = true
+  else delete map[track.videoId]
+  const liked = { ...before.liked }
+  const likedDetail = before.details[LIKED]
+  let details = before.details
+  if (disliked && liked[track.videoId]) {
+    delete liked[track.videoId]
+    if (likedDetail) details = { ...details, [LIKED]: { ...likedDetail, tracks: likedDetail.tracks.filter((t) => t.videoId !== track.videoId) } }
+  }
+  set({ disliked: map, liked, details })
+  try {
+    if (disliked) await yt.dislike(track.videoId)
+    else await yt.like(track.videoId, false)
+    toast(disliked ? `Thumbs down for “${track.title}” — YouTube will recommend it less` : `Thumbs down removed from “${track.title}”`, {
+      action: disliked ? { label: 'Undo', run: () => void setDisliked(track, false) } : undefined
+    })
+  } catch (err) {
+    set({ disliked: before.disliked, liked: before.liked, details: before.details })
+    toast('Could not save the rating: ' + errText(err), { kind: 'error' })
   }
 }
 
@@ -439,6 +481,18 @@ export async function removeDuplicates(playlistId: string): Promise<void> {
   if (ok) await removeFromPlaylist(playlistId, dupes)
 }
 
+/** YouTube takes a moment to fill a playlist it has just created, and reading it straight away
+ *  comes back with no songs. Keep reading until they show up, so a full playlist is never
+ *  recorded here as an empty one. */
+async function settleNewPlaylist(id: string, expected: number): Promise<void> {
+  for (const pause of [0, 1500, 4000, 9000, 20000]) {
+    if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause))
+    if (!get().playlists.some((p) => p.id === id)) return // deleted in the meantime
+    const detail = await loadPlaylist(id, true)
+    if (detail && detail.found !== false && (expected === 0 || detail.tracks.length > 0)) return
+  }
+}
+
 export async function createPlaylist(title: string, tracks: Track[] = [], description = ''): Promise<string | null> {
   if (!isSignedIn()) {
     toast('Sign in to create playlists', { kind: 'error' })
@@ -453,7 +507,7 @@ export async function createPlaylist(title: string, tracks: Track[] = [], descri
       const at = s.playlists.findIndex((p) => p.id === LIKED) + 1
       return { playlists: [...s.playlists.slice(0, at), summary, ...s.playlists.slice(at)] }
     })
-    void loadPlaylist(id, true)
+    void settleNewPlaylist(id, ids.length)
     toast(`Created “${title}”${ids.length ? ` with ${plural(ids.length, 'song')}` : ''}`, {
       action: { label: 'Open', run: () => navigate({ name: 'playlist', id }) }
     })
@@ -489,6 +543,23 @@ export async function deletePlaylist(id: string): Promise<void> {
   } catch (err) {
     toast('Could not delete: ' + errText(err), { kind: 'error' })
   }
+}
+
+/** Drops playlists that no longer exist on the account from everything the app remembers. */
+export function forgetPlaylists(ids: string[]): void {
+  if (ids.length === 0) return
+  const gone = new Set(ids)
+  set((s) => {
+    const details = { ...s.details }
+    for (const id of gone) delete details[id]
+    return { playlists: s.playlists.filter((p) => !gone.has(p.id)), details }
+  })
+  const meta = useMeta.getState()
+  const placement = { ...meta.placement }
+  for (const id of gone) delete placement['pl:' + id]
+  useMeta.setState({ placement, hidden: meta.hidden.filter((x) => !gone.has(x)) })
+  const route = useUI.getState().route
+  if (route.name === 'playlist' && gone.has(route.id)) navigate({ name: 'library' })
 }
 
 /** Send YouTube the real "Remove from library" for a saved playlist, album or mix. */

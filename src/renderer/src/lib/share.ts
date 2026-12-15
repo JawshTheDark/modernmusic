@@ -9,7 +9,7 @@
 //      link's own preview title and finds the same song on YouTube Music.
 
 import type { SharedLinkInfo, Track } from '../../../shared/types'
-import { playTracks } from '../state/player'
+import { addToQueue, insertAt, playNow, usePlayer } from '../state/player'
 import { spotifyConnected } from '../state/spotify'
 import { dismissToast, navigate, toast } from '../state/ui'
 import { errText, yt } from './api'
@@ -133,14 +133,36 @@ export function describeLink(info: SharedLinkInfo): { query: string; kind: 'song
   return { query: tidy(title, true), kind: 'song', site }
 }
 
-export async function openSharedLink(text: string): Promise<void> {
+/** Opens a music link in the player. A link the user pasted in (`'queue'`) joins the end of
+ *  the queue, so whatever is lined up carries on; a link they clicked somewhere else
+ *  (`'play'`) plays now, slotted in after the current song. Either way the queue is kept. */
+export async function openSharedLink(text: string, how: 'queue' | 'play' = 'queue', at?: number): Promise<void> {
   const url = parseUrl(text)
   if (!url) {
     toast('That doesn’t look like a link', { kind: 'error' })
     return
   }
+  const put = (track: Track, quiet = false): 'playing' | 'queued' => {
+    if (how === 'play' || usePlayer.getState().queue.length === 0) {
+      playNow([track])
+      return 'playing'
+    }
+    // dropped onto the queue at a particular spot, rather than pasted
+    if (at !== undefined) insertAt([track], at)
+    else addToQueue([track], { quiet })
+    return 'queued'
+  }
   const progress = toast('Opening the link…', { sticky: true })
   try {
+    // A song.link page made from a YouTube id — the kind this app hands out — names the song
+    // outright, so there is nothing to look up or guess.
+    const viaSongLink = hostIn(url.hostname, ['song.link', 'odesli.co']) ? url.pathname.match(/^\/(?:[a-z]{2}\/)?y\/([\w-]{11})\/?$/)?.[1] : undefined
+    if (viaSongLink) {
+      const track = (await yt.track(viaSongLink)) ?? { videoId: viaSongLink, title: 'Shared song', artists: [] }
+      dismissToast(progress)
+      put(track)
+      return
+    }
     if (hostIn(url.hostname, YT_HOSTS)) {
       const target = youTubeTarget(url)
       dismissToast(progress)
@@ -150,7 +172,7 @@ export async function openSharedLink(text: string): Promise<void> {
       else if ('artistId' in target) navigate({ name: 'artist', id: target.artistId })
       else {
         const track = (await yt.track(target.videoId)) ?? { videoId: target.videoId, title: 'Shared song', artists: [] }
-        playTracks([track])
+        put(track)
       }
       return
     }
@@ -177,10 +199,21 @@ export async function openSharedLink(text: string): Promise<void> {
     }
     const hit = results.tracks[0]
     if (!hit) return browse()
-    playTracks([hit])
-    toast(`Playing “${hit.title}” · ${artistNames(hit)} — matched from ${want.site}`, { action: { label: 'Not it?', run: browse } })
+    const did = put(hit, true)
+    toast(`${did === 'playing' ? 'Playing' : 'Added to the queue:'} “${hit.title}” · ${artistNames(hit)} — matched from ${want.site}`, { action: { label: 'Not it?', run: browse } })
   } catch (err) {
     dismissToast(progress)
     toast('Couldn’t open that link: ' + errText(err), { kind: 'error' })
   }
+}
+
+/** The links in something dragged in from outside the app (a browser's address bar, a link in
+ *  a chat): the ones this app can open, in order. */
+export function droppedLinks(data: DataTransfer): string[] {
+  const raw = data.getData('text/uri-list') || data.getData('text/plain') || ''
+  const out: string[] = []
+  for (const line of raw.split(/\s+/)) {
+    if (line && !line.startsWith('#') && isMusicLink(line) && !out.includes(line)) out.push(line)
+  }
+  return out
 }
