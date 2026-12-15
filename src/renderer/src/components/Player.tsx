@@ -7,6 +7,7 @@ import {
   Gauge,
   Heart,
   ThumbsDown,
+  MicVocal,
   Infinity as InfinityIcon,
   ListMusic,
   ListPlus,
@@ -50,6 +51,7 @@ import {
 } from '../state/player'
 import { navigate, openMenu, openMenuAt, openVisual, toast, toggleQueue, useUI, type MenuItem } from '../state/ui'
 import { droppedLinks, openSharedLink } from '../lib/share'
+import { LyricsPanel } from './Lyrics'
 import { Art } from './Basics'
 import { askText } from './Dialogs'
 
@@ -291,6 +293,7 @@ export function QueuePanel(): ReactNode {
   const [dropAt, setDropAt] = useState<number | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const currentUid = queue[index]?.uid
+  const lyricsOpen = useUI((s) => s.lyricsOpen)
 
   useEffect(() => {
     list.current?.querySelector('.q-item.current')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
@@ -334,6 +337,8 @@ export function QueuePanel(): ReactNode {
 
   const upcoming = queue.length - index - 1
 
+  if (lyricsOpen) return <LyricsPanel />
+
   return (
     <aside className="queue">
       <div className="queue-head">
@@ -342,6 +347,9 @@ export function QueuePanel(): ReactNode {
           <span className="muted">{queue.length === 0 ? 'Empty' : `${upcoming} up next`}</span>
         </div>
         <div className="queue-actions">
+          <button className="icon-btn small" title="Lyrics" aria-label="Lyrics" onClick={() => useUI.setState({ lyricsOpen: true })}>
+            <MicVocal size={16} />
+          </button>
           <button
             className="icon-btn small"
             title="Save the queue as a playlist"

@@ -10,7 +10,7 @@ import { readStore, writeStore } from './store'
 import { createSpotify } from './spotify'
 import { startLinuxViz } from './viz-linux'
 import { buildFirefoxAddon, FIREFOX_ADDON_FILE } from './firefox'
-import type { AppEvent, AppInfo, LinkCookie, LinkInfo, NowPlayingMeta, SharedLinkInfo, SpotifyApi, UpdateInfo, YtApi } from '../shared/types'
+import type { AppEvent, AppInfo, LinkCookie, LinkInfo, Lyrics, NowPlayingMeta, SharedLinkInfo, SpotifyApi, UpdateInfo, YtApi } from '../shared/types'
 
 // Development switches (ignored in a packaged build).
 const dev = !app.isPackaged
@@ -370,6 +370,8 @@ function registerIpc(): void {
         return player.mute(a[0] === true)
       case 'rate':
         return player.rate(Number(a[0]) || 1)
+      case 'level':
+        return player.level(a[0] === true)
       case 'spectrum':
         return player.spectrum(a[0] === true)
       case 'stop':
@@ -515,6 +517,55 @@ function registerIpc(): void {
     fromApp(event)
     return { guest: GUEST, version: app.getVersion() }
   })
+  // Lyrics come from LRCLIB, an open lyrics database with no account or key. Only the song's
+  // title, artist, album and length are sent.
+  ipcMain.handle('lyrics', async (event, song: unknown): Promise<Lyrics | null> => {
+    fromApp(event)
+    const s = (song && typeof song === 'object' ? song : {}) as Record<string, unknown>
+    const title = typeof s.title === 'string' ? s.title.slice(0, 200) : ''
+    const artist = typeof s.artist === 'string' ? s.artist.slice(0, 200) : ''
+    if (!title) return null
+    const headers = { 'User-Agent': 'ModernMusic (https://github.com/' + REPO + ')' }
+    const pick = (row: Record<string, unknown> | null | undefined): Lyrics | null => {
+      if (!row) return null
+      const synced = typeof row.syncedLyrics === 'string' && row.syncedLyrics.trim() ? row.syncedLyrics : undefined
+      const plain = typeof row.plainLyrics === 'string' && row.plainLyrics.trim() ? row.plainLyrics : undefined
+      const instrumental = row.instrumental === true
+      return synced || plain || instrumental ? { synced, plain, instrumental } : null
+    }
+    // An exact lookup first (it wants the length to match within a couple of seconds)…
+    if (artist && typeof s.duration === 'number' && s.duration > 0) {
+      const q = new URLSearchParams({ track_name: title, artist_name: artist, duration: String(Math.round(s.duration)) })
+      if (typeof s.album === 'string' && s.album) q.set('album_name', s.album.slice(0, 200))
+      const res = await fetch('https://lrclib.net/api/get?' + q.toString(), { headers, signal: AbortSignal.timeout(12000) })
+      if (res.ok) {
+        const hit = pick((await res.json()) as Record<string, unknown>)
+        if (hit) return hit
+      }
+    }
+    // …then a search, taking the closest in length, preferring one with timings.
+    const q = new URLSearchParams({ track_name: title })
+    if (artist) q.set('artist_name', artist)
+    const res = await fetch('https://lrclib.net/api/search?' + q.toString(), { headers, signal: AbortSignal.timeout(12000) })
+    if (!res.ok) return null
+    const rows = (await res.json()) as Array<Record<string, unknown>>
+    if (!Array.isArray(rows) || rows.length === 0) return null
+    const want = typeof s.duration === 'number' ? s.duration : 0
+    const score = (r: Record<string, unknown>): number => (want && typeof r.duration === 'number' ? Math.abs(r.duration - want) : 5) + (typeof r.syncedLyrics === 'string' && r.syncedLyrics ? 0 : 3)
+    // Only lyrics for this song: the title has to agree, and the artist too when one is known.
+    const plain = (v: unknown): string => String(v ?? '').toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+    const same = (a: string, b: string): boolean => a !== '' && b !== '' && (a.includes(b) || b.includes(a))
+    const wantTitle = plain(title)
+    const wantArtist = plain(artist.split(/,|&| feat/i)[0])
+    const fits = rows.filter((r) => same(plain(r.trackName ?? r.name), wantTitle) && (wantArtist === '' || same(plain(r.artistName), wantArtist)))
+    if (fits.length === 0 || wantTitle.length < 2) return null
+    const best = fits.slice().sort((a, b) => score(a) - score(b))[0]
+    // timings from a version of a very different length would drift, so keep only its words
+    const far = want && typeof best.duration === 'number' && Math.abs(best.duration - want) > 4
+    const out = pick(best)
+    return out && far ? { ...out, synced: undefined, plain: out.plain ?? out.synced?.replace(/^\[[^\]]*\]\s?/gm, '') } : out
+  })
+
   // Is there a newer release? One anonymous request to GitHub's public API; nothing about the
   // user or this computer is sent beyond what any web request carries.
   ipcMain.handle('app:checkUpdate', async (event): Promise<UpdateInfo> => {

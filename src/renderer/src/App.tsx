@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, Upload, User, X } from 'lucide-react'
+import { ArrowLeftRight, AudioLines, Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, Upload, User, X } from 'lucide-react'
 import type { AppEvent, LinkInfo } from '../../shared/types'
 import { ContextMenu, ScrollContext, Spinner, Toasts } from './components/Basics'
 import { CommandPalette } from './components/CommandPalette'
@@ -16,11 +16,12 @@ import { checkForUpdate } from './lib/update'
 import { browseSignedOut, continueWithoutPremium, hydrateLibrary, onPageReady, refreshLibrary, showLink, signOut, useLibrary } from './state/library'
 import { hydrateMeta } from './state/meta'
 import { refreshSpotify, useSpotify } from './state/spotify'
-import { handlePlayerEvent, hydratePlayer, next, prev, toggle, usePlayer } from './state/player'
+import { handlePlayerEvent, hydratePlayer, next, prev, setLevel, toggle, usePlayer } from './state/player'
 import { goBack, goForward, navigate, openMenuAt, toast, togglePalette, useUI, type MenuItem, type Route } from './state/ui'
 import { HomeView, LibraryView, SearchView } from './views/Browse'
 import { AlbumView, ArtistView, PlaylistView } from './views/Collection'
-import { RecentView, SmartView, StatsView, TagView } from './views/Local'
+import { SmartView, StatsView, TagView } from './views/Local'
+import { DuplicatesView, HistoryView, RepairView } from './views/Tools'
 
 // ---------- start-up ----------
 
@@ -191,12 +192,14 @@ function SearchBox(): ReactNode {
 function AccountButton(): ReactNode {
   const account = useLibrary((s) => s.account)
   const spotifyOn = useSpotify((s) => !!s.status?.connected)
+  const level = usePlayer((s) => s.level)
   const dataItems: MenuItem[] = [
     { label: 'Spotify…', icon: <ArrowLeftRight size={15} />, hint: spotifyOn ? 'connected' : 'links, playlists', onClick: openSpotify },
     { separator: true },
     { label: 'Back up to a file…', icon: <Download size={15} />, onClick: () => void exportBackup() },
     { label: 'Restore from a file…', icon: <Upload size={15} />, onClick: () => void importBackup() },
     { separator: true },
+    { label: 'Volume levelling', icon: <AudioLines size={15} />, hint: 'same loudness for every song', checked: level, onClick: () => setLevel(!level) },
     { label: 'Check for updates', icon: <Download size={15} />, onClick: () => void checkForUpdate() }
   ]
   const menu = (): MenuItem[] => {
@@ -446,7 +449,11 @@ function RouteView(props: { route: Route }): ReactNode {
     case 'library':
       return <LibraryView />
     case 'recent':
-      return <RecentView />
+      return <HistoryView />
+    case 'dupes':
+      return <DuplicatesView />
+    case 'repair':
+      return <RepairView />
     case 'stats':
       return <StatsView />
     case 'search':

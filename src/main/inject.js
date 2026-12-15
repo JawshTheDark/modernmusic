@@ -41,6 +41,38 @@
   let retries = 0
   let rate = 1
 
+  // ---- volume levelling ----
+  // YouTube tells the player how loud each song is. It already turns down songs louder than
+  // its own target; with levelling on, this turns every song down to one quieter level
+  // (LEVEL_LKFS, the level streaming services commonly settle on), so a loud modern master
+  // and a quiet older one come out alike. A song can only be turned down, never boosted, so
+  // ones quieter than that level stay as they are.
+  const LEVEL_LKFS = -14
+  let userVolume = null
+  let levelOn = false
+
+  function levelFactor() {
+    if (!levelOn) return 1
+    try {
+      const p = getPlayer()
+      const a = p.getPlayerResponse().playerConfig.audioConfig
+      const target = typeof a.loudnessTargetLkfs === 'number' ? a.loudnessTargetLkfs : -7
+      const track = typeof a.trackAbsoluteLoudnessLkfs === 'number' ? a.trackAbsoluteLoudnessLkfs : typeof a.loudnessDb === 'number' ? target + a.loudnessDb : null
+      if (track === null) return 1
+      const heard = Math.min(track, target) // after YouTube's own turning-down
+      const gain = LEVEL_LKFS - heard
+      return gain >= 0 ? 1 : Math.pow(10, gain / 20)
+    } catch (e) {
+      return 1
+    }
+  }
+
+  function applyVolume() {
+    const p = getPlayer()
+    if (!p || userVolume === null) return
+    p.setVolume(Math.max(0, Math.min(100, Math.round(userVolume * levelFactor()))))
+  }
+
   // ---- audio spectrum (for the visualizer) ----
   // Taps the player's media element through Web Audio so the app can draw a real spectrum.
   // Only runs while the visualizer asks for it. DRM-protected audio is never tapped, because
@@ -139,6 +171,7 @@
     if (state === 1) {
       retries = 0
       applyMediaSession()
+      applyVolume() // each song has its own loudness
       // A fresh video resets the rate; reapply the chosen speed once it starts.
       if (rate !== 1) {
         try {
@@ -261,7 +294,8 @@
     volume(value) {
       const p = getPlayer()
       if (!p) return
-      p.setVolume(value)
+      userVolume = value
+      applyVolume()
       if (value > 0 && p.isMuted()) p.unMute()
     },
     mute(muted) {
@@ -269,6 +303,11 @@
       if (!p) return
       if (muted) p.mute()
       else p.unMute()
+    },
+    level(on) {
+      levelOn = !!on
+      applyVolume()
+      return levelFactor()
     },
     rate(value) {
       rate = value || 1

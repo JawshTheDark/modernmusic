@@ -316,7 +316,7 @@ export function Sidebar(): ReactNode {
       <nav className="nav">
         <NavLink route={{ name: 'home' }} icon={<Home size={18} />} label="Home" />
         <NavLink route={{ name: 'library' }} icon={<Library size={18} />} label="Library" />
-        <NavLink route={{ name: 'recent' }} icon={<History size={18} />} label="Recently played" />
+        <NavLink route={{ name: 'recent' }} icon={<History size={18} />} label="History" />
         <NavLink route={{ name: 'stats' }} icon={<BarChart3 size={18} />} label="Listening stats" />
       </nav>
 

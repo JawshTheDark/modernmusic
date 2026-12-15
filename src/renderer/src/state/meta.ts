@@ -61,9 +61,13 @@ interface MetaState {
   known: Record<string, Track>
   /** ids of library playlists/mixes the user has hidden from this app's view */
   hidden: string[]
+  /** every play, oldest first: [videoId, time]. The newest PLAY_LOG_MAX are kept. */
+  plays: Array<[string, number]>
 }
 
-const initial: MetaState = { folders: [], placement: {}, tags: [], trackTags: {}, smart: [], stats: {}, known: {}, hidden: [] }
+const PLAY_LOG_MAX = 20000
+
+const initial: MetaState = { folders: [], placement: {}, tags: [], trackTags: {}, smart: [], stats: {}, known: {}, hidden: [], plays: [] }
 
 export const useMeta = create<MetaState>(() => initial)
 const set = useMeta.setState
@@ -96,7 +100,11 @@ export function recordPlay(track: Track): void {
   remember([track])
   const stats = get().stats
   const old = stats[track.videoId]
-  set({ stats: { ...stats, [track.videoId]: { plays: (old?.plays ?? 0) + 1, last: Date.now() } } })
+  const now = Date.now()
+  set({
+    stats: { ...stats, [track.videoId]: { plays: (old?.plays ?? 0) + 1, last: now } },
+    plays: [...get().plays.slice(-(PLAY_LOG_MAX - 1)), [track.videoId, now]]
+  })
 }
 
 // ---- folders ----

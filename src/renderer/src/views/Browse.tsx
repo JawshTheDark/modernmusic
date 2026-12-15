@@ -1,7 +1,7 @@
 // Home, search and the library overview.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, ChevronDown, Eraser, ListChecks, ListMusic, Merge, Plus, Search, Sparkles, Trash2, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronDown, CopyMinus, Eraser, Wrench, ListChecks, ListMusic, Merge, Plus, Search, Sparkles, Trash2, X } from 'lucide-react'
 import type { Card, HomeChip, SearchFilter, Track } from '../../../shared/types'
 import { Art, CardTile, Notice, ShelfRow, Spinner } from '../components/Basics'
 import { openCompare } from '../components/PlaylistCompare'
@@ -15,6 +15,7 @@ import { LIKED, useLibrary } from '../state/library'
 import { useMeta } from '../state/meta'
 import { navigate, openMenu, openMenuAt, toast } from '../state/ui'
 import { openSmartEditor } from './Local'
+import { LibraryMatches } from './Tools'
 
 const trackCard = (t: Track): Card => ({ kind: 'track', id: t.videoId, title: t.title, subtitle: artistNames(t), thumb: t.thumb, track: t })
 
@@ -144,6 +145,7 @@ export function SearchView(props: { q: string }): ReactNode {
       {empty && <div className="empty">Nothing found for “{props.q}”.</div>}
       {data && filter === 'all' && (
         <>
+          <LibraryMatches q={props.q} />
           {data.top && <TopResult card={data.top} />}
           {data.tracks.length > 0 && (
             <section className="shelf">
@@ -286,7 +288,10 @@ export function LibraryView(): ReactNode {
           onClick={(e) =>
             openMenuAt(e.currentTarget, [
               { label: 'Merge same-named playlists…', icon: <Merge size={15} />, onClick: () => void mergeSameNamed() },
-              { label: 'Delete empty playlists…', icon: <Eraser size={15} />, onClick: () => void pruneEmpty() }
+              { label: 'Delete empty playlists…', icon: <Eraser size={15} />, onClick: () => void pruneEmpty() },
+              { separator: true },
+              { label: 'Songs in more than one playlist', icon: <CopyMinus size={15} />, onClick: () => navigate({ name: 'dupes' }) },
+              { label: 'Unavailable songs…', icon: <Wrench size={15} />, onClick: () => navigate({ name: 'repair' }) }
             ])
           }
         >

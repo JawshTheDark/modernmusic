@@ -37,6 +37,8 @@ interface PlayerState {
   engineReady: boolean
   /** playback speed, 1 = normal */
   rate: number
+  /** play every song at the same loudness */
+  level: boolean
   /** epoch ms when the sleep timer pauses playback, or null */
   sleepUntil: number | null
   /** stop when the current track ends */
@@ -58,6 +60,7 @@ export const usePlayer = create<PlayerState>(() => ({
   ad: false,
   engineReady: false,
   rate: 1,
+  level: false,
   sleepUntil: null,
   sleepTrackEnd: false
 }))
@@ -371,6 +374,11 @@ export function cycleRepeat(): void {
 
 export const toggleAutoplay = (): void => set({ autoplay: !get().autoplay })
 
+export function setLevel(on: boolean): void {
+  set({ level: on })
+  engine('level', on)
+}
+
 export function setRate(value: number): void {
   const rate = Math.max(0.25, Math.min(2, value))
   set({ rate })
@@ -424,6 +432,7 @@ export function handlePlayerEvent(event: AppEvent): void {
       engine('volume', s.volume)
       if (s.muted) engine('mute', true)
       if (s.rate !== 1) engine('rate', s.rate)
+      if (s.level) engine('level', true)
       // A fresh page has no idea what was playing; put the current song back where it was.
       if (item) start(s.index, { autoplay: s.status === 'playing' || s.status === 'buffering' || s.status === 'loading', at: s.time })
       return
@@ -501,6 +510,7 @@ interface Saved {
   repeat: Repeat
   autoplay: boolean
   rate: number
+  level: boolean
   queueOpen: boolean
 }
 
@@ -516,6 +526,7 @@ const snapshot = (): Saved => {
     repeat: s.repeat,
     autoplay: s.autoplay,
     rate: s.rate,
+    level: s.level,
     queueOpen: useUI.getState().queueOpen
   }
 }
@@ -536,7 +547,8 @@ export async function hydratePlayer(): Promise<void> {
       shuffle: saved.shuffle ?? false,
       repeat: saved.repeat ?? 'off',
       autoplay: saved.autoplay ?? true,
-      rate: saved.rate ?? 1
+      rate: saved.rate ?? 1,
+      level: saved.level ?? false
     })
     if (typeof saved.queueOpen === 'boolean') useUI.setState({ queueOpen: saved.queueOpen })
   }
@@ -552,6 +564,7 @@ export async function hydratePlayer(): Promise<void> {
       now.repeat !== before.repeat ||
       now.autoplay !== before.autoplay ||
       now.rate !== before.rate ||
+      now.level !== before.level ||
       now.status !== before.status
     )
       saveSoon()

@@ -13,6 +13,8 @@ export type Route =
   | { name: 'tag'; id: string }
   | { name: 'recent' }
   | { name: 'stats' }
+  | { name: 'dupes' }
+  | { name: 'repair' }
 
 export interface MenuItem {
   label?: string
@@ -44,6 +46,8 @@ interface UIState {
   webVisible: boolean
   paletteOpen: boolean
   visualOpen: boolean
+  /** the lyrics are showing where the queue normally is */
+  lyricsOpen: boolean
   toasts: Toast[]
   menu: { x: number; y: number; items: MenuItem[] } | null
   modal: ReactNode | null
@@ -57,6 +61,7 @@ export const useUI = create<UIState>(() => ({
   webVisible: false,
   paletteOpen: false,
   visualOpen: false,
+  lyricsOpen: false,
   toasts: [],
   menu: null,
   modal: null

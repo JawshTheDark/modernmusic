@@ -186,6 +186,14 @@ export type AppEvent =
   /** a link arrived from outside the app; collect it with `takeLink` */
   | { type: 'open-link' }
 
+/** Lyrics for one song. `synced` is in LRC form ("[01:23.45] line"); either may be missing. */
+export interface Lyrics {
+  synced?: string
+  plain?: string
+  /** true when the song is marked as having no words */
+  instrumental?: boolean
+}
+
 /** What a look at the project's GitHub releases found. */
 export interface UpdateInfo {
   current: string
@@ -305,6 +313,8 @@ export interface Bridge {
   readStore(name: StoreName): Promise<unknown>
   writeStore(name: StoreName, data: unknown): Promise<void>
   info(): Promise<AppInfo>
+  /** looks the song's lyrics up on LRCLIB (an open lyrics database) by title, artist, album and length */
+  lyrics(song: { title: string; artist: string; album?: string; duration?: number }): Promise<Lyrics | null>
   /** asks GitHub for the latest release and compares it with this copy */
   checkUpdate(): Promise<UpdateInfo>
   openExternal(url: string): Promise<void>

@@ -25,7 +25,7 @@ export async function exportBackup(): Promise<void> {
     kind: 'backup',
     version: 1,
     exportedAt: new Date().toISOString(),
-    meta: { folders: meta.folders, placement: meta.placement, tags: meta.tags, trackTags: meta.trackTags, smart: meta.smart, stats: meta.stats, known: meta.known, hidden: meta.hidden },
+    meta: { folders: meta.folders, placement: meta.placement, tags: meta.tags, trackTags: meta.trackTags, smart: meta.smart, stats: meta.stats, known: meta.known, hidden: meta.hidden, plays: meta.plays },
     library: { playlists: lib.playlists, details: lib.details }
   }
   try {
@@ -64,7 +64,8 @@ export async function importBackup(): Promise<void> {
     smart: m.smart ?? [],
     stats: m.stats ?? {},
     known: m.known ?? {},
-    hidden: m.hidden ?? []
+    hidden: m.hidden ?? [],
+    plays: m.plays ?? []
   })
   toast('Backup restored')
 }

@@ -35,6 +35,7 @@ import { useAsync } from '../lib/hooks'
 import { artistNames, cx, fmtTotal, plural } from '../lib/util'
 import { createPlaylist, deletePlaylist, editPlaylist, LIKED, loadPlaylist, removeDuplicates, saveOrder, useLibrary } from '../state/library'
 import { addToQueue, playNext, playTracks, startMix } from '../state/player'
+import { useMeta } from '../state/meta'
 import { navigate, openMenuAt, type MenuItem } from '../state/ui'
 
 const I = 15
@@ -83,10 +84,11 @@ export function PlayButtons(props: { tracks: Track[]; children?: ReactNode }): R
   )
 }
 
-type SortKey = 'custom' | 'title' | 'artist' | 'album' | 'duration'
+type SortKey = 'custom' | 'title' | 'artist' | 'album' | 'duration' | 'plays' | 'last'
+type ShowKey = 'all' | 'liked' | 'unplayed' | 'unavailable'
 
 const text = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: 'base' })
-const SORTS: Record<Exclude<SortKey, 'custom'>, (a: Track, b: Track) => number> = {
+const SORTS: Record<Exclude<SortKey, 'custom' | 'plays' | 'last'>, (a: Track, b: Track) => number> = {
   title: (a, b) => text(a.title, b.title),
   artist: (a, b) => text(artistNames(a), artistNames(b)) || text(a.album?.name ?? '', b.album?.name ?? '') || text(a.title, b.title),
   album: (a, b) => text(a.album?.name ?? '', b.album?.name ?? '') || text(a.title, b.title),
@@ -136,6 +138,9 @@ export function PlaylistView(props: { id: string }): ReactNode {
   const [sort, setSort] = useState<SortKey>('custom')
   const [desc, setDesc] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [show, setShow] = useState<ShowKey>('all')
+  const stats = useMeta((s) => s.stats)
+  const liked = useLibrary((s) => s.liked)
 
   useEffect(() => {
     // Show the cached copy at once, and quietly refresh it when it is more than a few minutes old.
@@ -148,10 +153,16 @@ export function PlaylistView(props: { id: string }): ReactNode {
     let list = detail?.tracks ?? []
     const q = filter.trim().toLowerCase()
     if (q) list = list.filter((t) => `${t.title}\n${artistNames(t)}\n${t.album?.name ?? ''}`.toLowerCase().includes(q))
-    if (sort !== 'custom') list = list.slice().sort(SORTS[sort])
+    if (show === 'liked') list = list.filter((t) => liked[t.videoId])
+    else if (show === 'unplayed') list = list.filter((t) => !stats[t.videoId])
+    else if (show === 'unavailable') list = list.filter((t) => t.unavailable)
+    // most played, and most recently played, first
+    if (sort === 'plays') list = list.slice().sort((a, b) => (stats[b.videoId]?.plays ?? 0) - (stats[a.videoId]?.plays ?? 0))
+    else if (sort === 'last') list = list.slice().sort((a, b) => (stats[b.videoId]?.last ?? 0) - (stats[a.videoId]?.last ?? 0))
+    else if (sort !== 'custom') list = list.slice().sort(SORTS[sort])
     if (desc) list = list.slice().reverse()
     return list
-  }, [detail, filter, sort, desc])
+  }, [detail, filter, sort, desc, show, stats, liked])
 
   if (!detail) {
     if (failed) return <Notice title="Could not open this playlist">{failed}</Notice>
@@ -249,12 +260,20 @@ export function PlaylistView(props: { id: string }): ReactNode {
           { id: 'title', label: 'Title' },
           { id: 'artist', label: 'Artist' },
           { id: 'album', label: 'Album' },
-          { id: 'duration', label: 'Length' }
+          { id: 'duration', label: 'Length' },
+          { id: 'plays', label: 'Most played' },
+          { id: 'last', label: 'Recently played' }
         ]}
         desc={desc}
         setDesc={setDesc}
       >
-        {editable && reordered && !filter && (
+        <select className="select" value={show} onChange={(e) => setShow(e.target.value as ShowKey)} aria-label="Show">
+          <option value="all">All songs</option>
+          <option value="liked">Liked</option>
+          <option value="unplayed">Never played here</option>
+          <option value="unavailable">Unavailable</option>
+        </select>
+        {editable && reordered && !filter && show === 'all' && (
           <button
             className="btn"
             disabled={saving}
@@ -275,9 +294,9 @@ export function PlaylistView(props: { id: string }): ReactNode {
       </ListToolbar>
 
       {shown.length === 0 ? (
-        <div className="empty">{filter ? 'No songs match that filter.' : 'This playlist is empty. Drag songs onto it in the sidebar, or use “Add to playlist” on any song.'}</div>
+        <div className="empty">{filter || show !== 'all' ? 'No songs match.' : 'This playlist is empty. Drag songs onto it in the sidebar, or use “Add to playlist” on any song.'}</div>
       ) : (
-        <TrackList tracks={shown} playlistId={id} editable={editable} reorderable={editable && !reordered && !filter} />
+        <TrackList tracks={shown} playlistId={id} editable={editable} reorderable={editable && !reordered && !filter && show === 'all'} />
       )}
     </div>
   )

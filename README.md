@@ -44,9 +44,14 @@ works with friends who use Spotify or Apple Music.
 | **Queue** | Play next, add to queue, drag to reorder, save the queue as a playlist. Paste or drag a link in and it joins the queue. Autoplay radio keeps it going. |
 | **Playlists** | Create, rename, delete, drag to reorder, remove duplicates, multi-select. Every edit lands on YouTube. |
 | **Tidy up** | Select several playlists to delete or merge. Merge playlists that share a name (every song kept once), or delete the empty ones. Each playlist is re-read from YouTube first and the confirmation lists what it holds. |
+| **Find anything** | Search covers your own playlists and says which ones hold each song. See every song that sits in more than one playlist, and swap songs YouTube has pulled for their closest replacement. |
+| **Sort and filter** | Any playlist by title, artist, album, length, most played or recently played; show only liked, never-played or unavailable songs. Nothing changes on YouTube unless you save the order. |
+| **History** | Every play with its day and time, searchable, with a date picker. |
 | **Folders, tags, smart playlists** | Group playlists into folders, label songs with tags, and build playlists from rules (artist, tag, play count, last played, length…) that can be published to YouTube. |
 | **Mixes** | Start a radio-style mix from a song, a selection, a playlist, an album or an artist. |
 | **Likes** | Heart and thumbs-down, both sent to YouTube. |
+| **Lyrics** | Synced lyrics that follow the song; click a line to jump to it. From [LRCLIB](https://lrclib.net), an open lyrics database. |
+| **Volume levelling** | Every song at the same loudness, using the loudness figure YouTube publishes for each one. |
 | **Visualizer** | Eight styles, from bars and a spectrogram to Windows Media Player style tunnels. It hears only this app's audio, never the rest of your system. |
 | **Sharing** | Copy a song.link, Spotify or YouTube Music link. Paste a link a friend sent (Spotify, Apple Music, song.link, Tidal, Deezer, SoundCloud, Bandcamp, YouTube) and the app finds the song. |
 | **Links open in the app** | Click a YouTube Music or song.link link anywhere and it plays here instead of in a browser tab. |

@@ -3006,3 +3006,148 @@ textarea.input {
   border-bottom: 1px solid var(--line);
   color: var(--muted);
 }
+
+/* ---------- finding things across the library ---------- */
+
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 10px;
+}
+
+.find-row:hover {
+  background: var(--surface);
+}
+
+.find-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.find-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.find-title.dead {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.find-sub {
+  font-size: 13px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.find-lists {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 55%;
+}
+
+.list-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.list-chip button {
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+}
+
+.list-chip:hover,
+.list-chip button:hover {
+  color: var(--text);
+}
+
+.find-note {
+  margin: 14px 10px;
+  font-size: 13px;
+}
+
+.history-day h2 {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 18px 10px 6px;
+}
+
+.history-day h2 .muted,
+.shelf h2 .muted {
+  font-size: 13px;
+  font-weight: 500;
+  margin-left: 6px;
+}
+
+.history-time {
+  flex: none;
+  width: 68px;
+  font-size: 12px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- lyrics ---------- */
+
+.lyric-list {
+  padding: 8px 14px 40px;
+  scroll-behavior: smooth;
+}
+
+.lyric {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 7px 8px;
+  border-radius: 8px;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--faint);
+  transition: color 0.2s, transform 0.2s;
+}
+
+.lyric:hover {
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.lyric.sung {
+  color: var(--muted);
+}
+
+.lyric.now {
+  color: var(--text);
+  transform: scale(1.02);
+  transform-origin: left center;
+}
+
+.lyric-plain {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  color: var(--muted);
+  padding: 0 8px;
+}
+
+.lyric-note {
+  font-size: 12px;
+  color: var(--faint);
+  padding: 0 8px 10px;
+}
