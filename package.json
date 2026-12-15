@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "A modern desktop player for YouTube Music Premium with better playlists",
   "author": "Jawsh",
-  "homepage": "https://modern-music.invalid",
+  "homepage": "https://github.com/JawshTheDark/modernmusic",
   "desktopName": "modern-music.desktop",
   "private": true,
   "main": "./out/main/index.js",
