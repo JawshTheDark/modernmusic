@@ -39,6 +39,8 @@ interface PlayerState {
   rate: number
   /** play every song at the same loudness */
   level: boolean
+  /** how one song leads into the next: -1 plain, 0 gapless, otherwise seconds of crossfade */
+  blend: number
   /** epoch ms when the sleep timer pauses playback, or null */
   sleepUntil: number | null
   /** stop when the current track ends */
@@ -61,6 +63,7 @@ export const usePlayer = create<PlayerState>(() => ({
   engineReady: false,
   rate: 1,
   level: false,
+  blend: -1,
   sleepUntil: null,
   sleepTrackEnd: false
 }))
@@ -72,6 +75,9 @@ let countedFor: string | null = null
 let errorStreak = 0
 let extending = false
 let sleepHandle: ReturnType<typeof setTimeout> | null = null
+// queue entries the next song has already been cued for / blended out of
+let cuedFor: string | null = null
+let crossedFor: string | null = null
 
 const engine = (command: string, ...args: unknown[]): void => {
   window.api.player(command, ...args).catch((err) => toast(errText(err), { kind: 'error' }))
@@ -97,9 +103,50 @@ function start(index: number, options: { autoplay?: boolean; at?: number } = {})
   const autoplay = options.autoplay !== false
   const at = options.at ?? 0
   countedFor = null
+  crossedFor = null
+  cuedFor = null
   set({ index, status: autoplay ? 'loading' : 'paused', time: at, duration: item.track.duration ?? 0, loaded: 0, ad: false })
   remember([item.track])
   engine('load', item.track.videoId, at, autoplay, metaOf(item.track))
+}
+
+/** Like `start`, but the song comes in on the second player while the current one fades out. */
+function crossTo(index: number, seconds: number): void {
+  const item = get().queue[index]
+  if (!item) return
+  countedFor = null
+  set({ index, status: 'loading', time: 0, duration: item.track.duration ?? 0, loaded: 0, ad: false })
+  remember([item.track])
+  engine('cross', item.track.videoId, metaOf(item.track), seconds)
+}
+
+/** Where playback goes by itself when this song ends, or -1 when it stops or a blend makes no
+ *  sense (repeating one song, a sleep timer waiting for the end, nothing queued). */
+function followingIndex(s: PlayerState): number {
+  if (s.repeat === 'one' || s.sleepTrackEnd) return -1
+  if (s.index < s.queue.length - 1) return s.index + 1
+  return s.repeat === 'all' && s.queue.length > 1 ? 0 : -1
+}
+
+/** Called as the song plays: cues the next one a little ahead, then hands over to it. */
+function blendAhead(s: PlayerState, item: QueueItem, time: number, duration: number): void {
+  if (s.blend < 0 || s.status !== 'playing' || duration <= 0) return
+  const left = (duration - time) / (s.rate || 1)
+  const fade = Math.min(s.blend, Math.max(0, duration / 3)) // a short song gets a short fade
+  // radio that tops the queue up has to do so in time for there to be a next song
+  if (left < 25 && s.index === s.queue.length - 1 && s.repeat === 'off' && s.autoplay && !s.sleepTrackEnd) void extendWithRadio()
+  const to = followingIndex(s)
+  if (to < 0) return
+  const next = s.queue[to]
+  if (left <= fade + 10 && cuedFor !== item.uid + next.uid) {
+    cuedFor = item.uid + next.uid
+    engine('cue', next.track.videoId, metaOf(next.track))
+  }
+  // 0.8 s early: about what the second player takes to start sounding
+  if (left <= fade + 0.8 && crossedFor !== item.uid) {
+    crossedFor = item.uid
+    crossTo(to, fade)
+  }
 }
 
 // ---------- building the queue ----------
@@ -374,6 +421,10 @@ export function cycleRepeat(): void {
 
 export const toggleAutoplay = (): void => set({ autoplay: !get().autoplay })
 
+export function setBlend(seconds: number): void {
+  set({ blend: seconds })
+}
+
 export function setLevel(on: boolean): void {
   set({ level: on })
   engine('level', on)
@@ -433,6 +484,8 @@ export function handlePlayerEvent(event: AppEvent): void {
       if (s.muted) engine('mute', true)
       if (s.rate !== 1) engine('rate', s.rate)
       if (s.level) engine('level', true)
+      cuedFor = null
+      crossedFor = null
       // A fresh page has no idea what was playing; put the current song back where it was.
       if (item) start(s.index, { autoplay: s.status === 'playing' || s.status === 'buffering' || s.status === 'loading', at: s.time })
       return
@@ -462,6 +515,7 @@ export function handlePlayerEvent(event: AppEvent): void {
         countedFor = item.uid
         recordPlay(item.track)
       }
+      if (event.state === 1) blendAhead(get(), item, event.time, event.duration)
       return
     }
     case 'ended': {
@@ -511,6 +565,7 @@ interface Saved {
   autoplay: boolean
   rate: number
   level: boolean
+  blend: number
   queueOpen: boolean
 }
 
@@ -527,6 +582,7 @@ const snapshot = (): Saved => {
     autoplay: s.autoplay,
     rate: s.rate,
     level: s.level,
+    blend: s.blend,
     queueOpen: useUI.getState().queueOpen
   }
 }
@@ -548,7 +604,8 @@ export async function hydratePlayer(): Promise<void> {
       repeat: saved.repeat ?? 'off',
       autoplay: saved.autoplay ?? true,
       rate: saved.rate ?? 1,
-      level: saved.level ?? false
+      level: saved.level ?? false,
+      blend: typeof saved.blend === 'number' ? saved.blend : -1
     })
     if (typeof saved.queueOpen === 'boolean') useUI.setState({ queueOpen: saved.queueOpen })
   }
@@ -565,6 +622,7 @@ export async function hydratePlayer(): Promise<void> {
       now.autoplay !== before.autoplay ||
       now.rate !== before.rate ||
       now.level !== before.level ||
+      now.blend !== before.blend ||
       now.status !== before.status
     )
       saveSoon()

@@ -185,6 +185,10 @@ export class PlayerHost {
     const r = Math.max(0.25, Math.min(2, Number(value) || 1))
     return this.call(`void window.__mym.rate(${r})`)
   }
+  /** 0..1 on top of the volume, for blending one song into the next */
+  fade(mult: number): Promise<void> {
+    return this.call(`void (window.__mym && window.__mym.fade(${Math.max(0, Math.min(1, Number(mult) || 0))}))`)
+  }
   level(on: boolean): Promise<void> {
     return this.call(`void (window.__mym && window.__mym.level(${on ? 'true' : 'false'}))`)
   }

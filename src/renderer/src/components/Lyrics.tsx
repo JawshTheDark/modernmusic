@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ListMusic } from 'lucide-react'
-import type { Lyrics } from '../../../shared/types'
+import type { Lyrics, Track } from '../../../shared/types'
 import { artistNames, cx } from '../lib/util'
 import { seek, usePlayer } from '../state/player'
 import { useUI } from '../state/ui'
@@ -30,12 +30,13 @@ export function parseLrc(text: string): Line[] {
 // one lookup per song per run of the app
 const cache = new Map<string, Lyrics | null>()
 
-export function LyricsPanel(): ReactNode {
+/** The playing song's lyrics (undefined while they are being looked up), its timed lines, and
+ *  which line is being sung right now (-1 before the first, or when there are no timings). */
+export function useLyrics(): { track: Track | undefined; lyrics: Lyrics | null | undefined; lines: Line[]; current: number; error: boolean } {
   const track = usePlayer((s) => s.queue[s.index]?.track)
   const time = usePlayer((s) => s.time)
   const [lyrics, setLyrics] = useState<Lyrics | null | undefined>(undefined)
   const [error, setError] = useState(false)
-  const box = useRef<HTMLDivElement>(null)
   const id = track?.videoId
 
   useEffect(() => {
@@ -69,6 +70,13 @@ export function LyricsPanel(): ReactNode {
     if (lines[i].at <= time + 0.25) current = i
     else break
   }
+  return { track, lyrics, lines, current, error }
+}
+
+export function LyricsPanel(): ReactNode {
+  const { track, lyrics, lines, current, error } = useLyrics()
+  const box = useRef<HTMLDivElement>(null)
+  const id = track?.videoId
   useEffect(() => {
     box.current?.querySelector('.lyric.now')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }, [current, id])

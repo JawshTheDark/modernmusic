@@ -50,6 +50,8 @@
   const LEVEL_LKFS = -14
   let userVolume = null
   let levelOn = false
+  // 0..1, used while one song fades into the next on a second player
+  let fadeMult = 1
 
   function levelFactor() {
     if (!levelOn) return 1
@@ -70,7 +72,7 @@
   function applyVolume() {
     const p = getPlayer()
     if (!p || userVolume === null) return
-    p.setVolume(Math.max(0, Math.min(100, Math.round(userVolume * levelFactor()))))
+    p.setVolume(Math.max(0, Math.min(100, Math.round(userVolume * levelFactor() * fadeMult))))
   }
 
   // ---- audio spectrum (for the visualizer) ----
@@ -303,6 +305,14 @@
       if (!p) return
       if (muted) p.mute()
       else p.unMute()
+    },
+    fade(mult) {
+      fadeMult = Math.max(0, Math.min(1, Number(mult)))
+      if (userVolume === null) {
+        const p = getPlayer()
+        userVolume = p ? p.getVolume() : 80
+      }
+      applyVolume()
     },
     level(on) {
       levelOn = !!on

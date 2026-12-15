@@ -4,6 +4,7 @@ import { join } from 'path'
 import { randomInt } from 'crypto'
 import { spawn, type ChildProcess } from 'child_process'
 import { PlayerHost, chromeUserAgent } from './player'
+import { Decks } from './decks'
 import { createYt } from './yt'
 import { LinkServer } from './link'
 import { readStore, writeStore } from './store'
@@ -27,6 +28,7 @@ app.userAgentFallback = chromeUserAgent()
 
 let win: BrowserWindow | null = null
 let player: PlayerHost | null = null
+let decks: Decks | null = null
 let yt: YtApi | null = null
 let link: LinkServer | null = null
 let tray: Tray | null = null
@@ -296,6 +298,7 @@ function createWindow(): void {
     stopViz()
     win = null
     player = null
+    decks = null
     yt = null
     link = null
   })
@@ -305,7 +308,8 @@ function createWindow(): void {
   })
   win.webContents.on('will-navigate', (event) => event.preventDefault())
 
-  player = new PlayerHost(win, send, { muted: MUTED })
+  decks = new Decks(win, send, { muted: MUTED })
+  player = decks.main
   const host = player
   yt = createYt((endpoint, body, query) => host.request(endpoint, body, query))
 
@@ -353,29 +357,34 @@ function registerIpc(): void {
 
   ipcMain.handle('player', async (event, command: string, args: unknown[]) => {
     fromApp(event)
-    if (!player) throw new Error('Player is not running')
+    if (!player || !decks) throw new Error('Player is not running')
     const a = Array.isArray(args) ? args : []
+    const meta = (v: unknown): NowPlayingMeta | null => (v as NowPlayingMeta | undefined) ?? null
     switch (command) {
+      case 'cue':
+        return decks.cue(String(a[0]), meta(a[1]))
+      case 'cross':
+        return decks.cross(String(a[0]), meta(a[1]), Number(a[2]) || 0)
       case 'load':
-        return player.load(String(a[0]), Number(a[1]) || 0, a[2] !== false, (a[3] as NowPlayingMeta | undefined) ?? null)
+        return decks.load(String(a[0]), Number(a[1]) || 0, a[2] !== false, meta(a[3]))
       case 'play':
-        return player.play()
+        return decks.play()
       case 'pause':
-        return player.pause()
+        return decks.pause()
       case 'seek':
-        return player.seek(Number(a[0]) || 0)
+        return decks.seek(Number(a[0]) || 0)
       case 'volume':
-        return player.volume(Number(a[0]) || 0)
+        return decks.volume(Number(a[0]) || 0)
       case 'mute':
-        return player.mute(a[0] === true)
+        return decks.mute(a[0] === true)
       case 'rate':
-        return player.rate(Number(a[0]) || 1)
+        return decks.rate(Number(a[0]) || 1)
       case 'level':
-        return player.level(a[0] === true)
+        return decks.level(a[0] === true)
       case 'spectrum':
-        return player.spectrum(a[0] === true)
+        return decks.spectrum(a[0] === true)
       case 'stop':
-        return player.stop()
+        return decks.stop()
       default:
         throw new Error('Unknown player command: ' + command)
     }
@@ -607,7 +616,17 @@ function registerIpc(): void {
   // Playback events from the controller inside the YouTube Music page. That page is not ours,
   // so accept only the known event types and copy out only the expected fields.
   ipcMain.on('player:event', (event, type: unknown, data: unknown) => {
-    if (!player || event.sender !== player.view.webContents) return
+    const deck = decks?.deckOf(event.sender)
+    if (!decks || !deck) return
+    // Two players can exist while one song blends into the next; the interface hears only
+    // the live one. From the other, all that matters is that its song ran out.
+    if (!decks.isLive(deck)) {
+      if (type === 'ended') decks.ended(deck)
+      return
+    }
+    const raw = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>
+    // (a tick, not a state change: only ticks say whether it is an advert that is playing)
+    if (type === 'tick' && raw.state === 1 && raw.ad !== true) decks.playing(deck)
     if (typeof type !== 'string' || !EVENT_TYPES.has(type)) return
     const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>
     const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)

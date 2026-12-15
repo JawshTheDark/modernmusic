@@ -3,7 +3,8 @@
 // swirling tunnels and particle bursts. Falls back to gentle procedural motion with no signal.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, AudioLines, CircleDashed, LayoutGrid, Pause, Play, SkipBack, SkipForward, Sparkles, Sun, Tornado, Waves, X } from 'lucide-react'
+import { Activity, AudioLines, CircleDashed, LayoutGrid, Pause, Play, SkipBack, SkipForward, Sparkles, Sun, Tornado, Waves, X, MicVocal } from 'lucide-react'
+import { useLyrics } from './Lyrics'
 import { artistNames, cx, thumb } from '../lib/util'
 import { getSpectrum, getWaveform, startSpectrum, stopSpectrum } from '../lib/spectrum'
 import { next, prev, toggle, usePlayer } from '../state/player'
@@ -178,6 +179,8 @@ export function Visualizer(): ReactNode {
   const playing = usePlayer((s) => s.status === 'playing' || s.status === 'buffering' || s.status === 'loading')
   const [style, setStyle] = useState<Style>('bars')
   const [reactive, setReactive] = useState(false)
+  const [words, setWords] = useState(() => localStorage.getItem('visual-lyrics') !== 'off')
+  const { lines, current, lyrics } = useLyrics()
   const canvas = useRef<HTMLCanvasElement>(null)
   const playingRef = useRef(playing)
   const styleRef = useRef(style)
@@ -350,7 +353,7 @@ export function Visualizer(): ReactNode {
       <button className="visual-close icon-btn" aria-label="Close visualizer" onClick={closeVisual}>
         <X size={22} />
       </button>
-      <div className={cx('visual-center', ringLike && 'compact')}>
+      <div className={cx('visual-center', ringLike && 'compact', words && lines.length > 0 && 'lyrics-on')}>
         {track ? (
           <>
             <img className={cx('visual-art', playing && 'playing')} src={art} alt="" referrerPolicy="no-referrer" draggable={false} />
@@ -372,12 +375,34 @@ export function Visualizer(): ReactNode {
           <div className="visual-idle">Play something to see it move.</div>
         )}
       </div>
+      {words && lines.length > 0 && (
+        <div className="visual-lyrics" aria-live="off">
+          <div className="visual-lyric before">{current > 0 ? lines[current - 1].text : ''}</div>
+          {/* keyed by line, so each new line fades in */}
+          <div className="visual-lyric now" key={current}>
+            {current >= 0 ? lines[current].text || '♪' : '♪'}
+          </div>
+          <div className="visual-lyric after">{current + 1 < lines.length ? lines[current + 1].text : ''}</div>
+        </div>
+      )}
       <div className="visual-bar">
         {STYLES.map((s) => (
           <button key={s} className={cx('visual-style icon-btn', s === style && 'active')} title={s} aria-label={s} onClick={() => setStyle(s)}>
             {STYLE_ICON[s]}
           </button>
         ))}
+        <button
+          className={cx('visual-style icon-btn', words && lines.length > 0 && 'active')}
+          title={lines.length > 0 ? (words ? 'Hide lyrics' : 'Show lyrics') : lyrics === undefined ? 'Looking for lyrics…' : 'No timed lyrics for this song'}
+          aria-label="Lyrics"
+          aria-pressed={words}
+          onClick={() => {
+            localStorage.setItem('visual-lyrics', words ? 'off' : 'on')
+            setWords(!words)
+          }}
+        >
+          <MicVocal size={18} />
+        </button>
         <span className={cx('visual-live', reactive && 'on')}>{reactive ? 'Live audio' : 'No signal'}</span>
       </div>
     </div>

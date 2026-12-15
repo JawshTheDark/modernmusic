@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, AudioLines, Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, Upload, User, X } from 'lucide-react'
+import { ArrowLeftRight, AudioLines, Blend, Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, Upload, User, X } from 'lucide-react'
 import type { AppEvent, LinkInfo } from '../../shared/types'
 import { ContextMenu, ScrollContext, Spinner, Toasts } from './components/Basics'
 import { CommandPalette } from './components/CommandPalette'
@@ -16,7 +16,7 @@ import { checkForUpdate } from './lib/update'
 import { browseSignedOut, continueWithoutPremium, hydrateLibrary, onPageReady, refreshLibrary, showLink, signOut, useLibrary } from './state/library'
 import { hydrateMeta } from './state/meta'
 import { refreshSpotify, useSpotify } from './state/spotify'
-import { handlePlayerEvent, hydratePlayer, next, prev, setLevel, toggle, usePlayer } from './state/player'
+import { handlePlayerEvent, hydratePlayer, next, prev, setBlend, setLevel, toggle, usePlayer } from './state/player'
 import { goBack, goForward, navigate, openMenuAt, toast, togglePalette, useUI, type MenuItem, type Route } from './state/ui'
 import { HomeView, LibraryView, SearchView } from './views/Browse'
 import { AlbumView, ArtistView, PlaylistView } from './views/Collection'
@@ -193,6 +193,7 @@ function AccountButton(): ReactNode {
   const account = useLibrary((s) => s.account)
   const spotifyOn = useSpotify((s) => !!s.status?.connected)
   const level = usePlayer((s) => s.level)
+  const blend = usePlayer((s) => s.blend)
   const dataItems: MenuItem[] = [
     { label: 'Spotify…', icon: <ArrowLeftRight size={15} />, hint: spotifyOn ? 'connected' : 'links, playlists', onClick: openSpotify },
     { separator: true },
@@ -200,6 +201,17 @@ function AccountButton(): ReactNode {
     { label: 'Restore from a file…', icon: <Upload size={15} />, onClick: () => void importBackup() },
     { separator: true },
     { label: 'Volume levelling', icon: <AudioLines size={15} />, hint: 'same loudness for every song', checked: level, onClick: () => setLevel(!level) },
+    {
+      label: 'Between songs',
+      icon: <Blend size={15} />,
+      hint: blend < 0 ? 'plain' : blend === 0 ? 'gapless' : blend + ' s crossfade',
+      children: [
+        { label: 'Plain', hint: 'one stops, the next starts', checked: blend < 0, onClick: () => setBlend(-1) },
+        { label: 'Gapless', hint: 'no pause between songs', checked: blend === 0, onClick: () => setBlend(0) },
+        { separator: true },
+        ...[3, 6, 9, 12].map((n) => ({ label: `Crossfade ${n} seconds`, checked: blend === n, onClick: () => setBlend(n) }))
+      ]
+    },
     { label: 'Check for updates', icon: <Download size={15} />, onClick: () => void checkForUpdate() }
   ]
   const menu = (): MenuItem[] => {
