@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, AudioLines, Blend, Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, Upload, User, X } from 'lucide-react'
+import { ArrowLeftRight, Settings, Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, Upload, User, X } from 'lucide-react'
 import type { AppEvent, LinkInfo } from '../../shared/types'
 import { ContextMenu, ScrollContext, Spinner, Toasts } from './components/Basics'
 import { CommandPalette } from './components/CommandPalette'
 import { askConfirm } from './components/Dialogs'
 import { PlayerBar, QueuePanel } from './components/Player'
 import { Sidebar } from './components/Sidebar'
+import { openSettings } from './components/Settings'
 import { openSpotify } from './components/Spotify'
 import { Visualizer } from './components/Visualizer'
 import { yt } from './lib/api'
@@ -192,27 +193,9 @@ function SearchBox(): ReactNode {
 function AccountButton(): ReactNode {
   const account = useLibrary((s) => s.account)
   const spotifyOn = useSpotify((s) => !!s.status?.connected)
-  const level = usePlayer((s) => s.level)
-  const blend = usePlayer((s) => s.blend)
   const dataItems: MenuItem[] = [
     { label: 'Spotify…', icon: <ArrowLeftRight size={15} />, hint: spotifyOn ? 'connected' : 'links, playlists', onClick: openSpotify },
-    { separator: true },
-    { label: 'Back up to a file…', icon: <Download size={15} />, onClick: () => void exportBackup() },
-    { label: 'Restore from a file…', icon: <Upload size={15} />, onClick: () => void importBackup() },
-    { separator: true },
-    { label: 'Volume levelling', icon: <AudioLines size={15} />, hint: 'same loudness for every song', checked: level, onClick: () => setLevel(!level) },
-    {
-      label: 'Between songs',
-      icon: <Blend size={15} />,
-      hint: blend < 0 ? 'plain' : blend === 0 ? 'gapless' : blend + ' s crossfade',
-      children: [
-        { label: 'Plain', hint: 'one stops, the next starts', checked: blend < 0, onClick: () => setBlend(-1) },
-        { label: 'Gapless', hint: 'no pause between songs', checked: blend === 0, onClick: () => setBlend(0) },
-        { separator: true },
-        ...[3, 6, 9, 12].map((n) => ({ label: `Crossfade ${n} seconds`, checked: blend === n, onClick: () => setBlend(n) }))
-      ]
-    },
-    { label: 'Check for updates', icon: <Download size={15} />, onClick: () => void checkForUpdate() }
+    { label: 'Settings…', icon: <Settings size={15} />, onClick: openSettings }
   ]
   const menu = (): MenuItem[] => {
     if (!account?.signedIn) return [{ label: 'Connect your browser', icon: <Link2 size={15} />, onClick: showLink }, { separator: true }, ...dataItems]
@@ -238,9 +221,14 @@ function AccountButton(): ReactNode {
     ]
   }
   return (
-    <button className="account" title={account?.name ?? 'Account'} onClick={(e) => openMenuAt(e.currentTarget, menu())}>
-      {account?.photo ? <img src={thumb(account.photo, 28)} alt="" referrerPolicy="no-referrer" /> : <User size={16} />}
-    </button>
+    <>
+      <button className="icon-btn" title="Settings" aria-label="Settings" onClick={openSettings}>
+        <Settings size={17} />
+      </button>
+      <button className="account" title={account?.name ?? 'Account'} onClick={(e) => openMenuAt(e.currentTarget, menu())}>
+        {account?.photo ? <img src={thumb(account.photo, 28)} alt="" referrerPolicy="no-referrer" /> : <User size={16} />}
+      </button>
+    </>
   )
 }
 

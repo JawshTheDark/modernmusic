@@ -2,7 +2,7 @@
 // actions, or fall through to a YouTube search — all from the keyboard.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, AudioLines, BarChart3, Download, FolderPlus, History, Home, Library, Link2, ListMusic, Play, Plus, Repeat, Search, Shuffle, SkipBack, SkipForward, Sparkles, Upload } from 'lucide-react'
+import { ArrowLeftRight, AudioLines, BarChart3, Download, FolderPlus, History, Home, Library, Link2, ListMusic, Play, Plus, Repeat, Search, Shuffle, SkipBack, SkipForward, Sparkles, Upload, Settings } from 'lucide-react'
 import { newPlaylistFrom } from '../lib/actions'
 import { exportBackup, importBackup } from '../lib/backup'
 import { isMusicLink, openSharedLink } from '../lib/share'
@@ -14,6 +14,7 @@ import { addFolder, useMeta } from '../state/meta'
 import { cycleRepeat, next, prev, toggle, toggleShuffle } from '../state/player'
 import { closePalette, navigate, openVisual, toggleQueue, useUI, type Route } from '../state/ui'
 import { checkForUpdate } from '../lib/update'
+import { openSettings } from './Settings'
 import { openSmartEditor } from '../views/Local'
 import { askText } from './Dialogs'
 
@@ -83,6 +84,7 @@ export function CommandPalette(): ReactNode {
       { id: 'transfer', title: 'Copy playlists between Spotify and YouTube Music…', icon: <ArrowLeftRight size={16} />, run: act(() => openTransfer()) },
       { id: 'backup', title: 'Back up to a file…', icon: <Download size={16} />, run: act(() => void exportBackup()) },
       { id: 'restore', title: 'Restore from a file…', icon: <Upload size={16} />, run: act(() => void importBackup()) },
+      { id: 'settings', title: 'Settings…', icon: <Settings size={16} />, run: act(() => openSettings()) },
       { id: 'update', title: 'Check for updates', icon: <Download size={16} />, run: act(() => void checkForUpdate()) }
     ]
     const dyn: Command[] = playlists

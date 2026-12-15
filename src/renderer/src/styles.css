@@ -2334,7 +2334,7 @@ textarea.input {
   position: fixed;
   z-index: 100;
   min-width: 220px;
-  max-width: 320px;
+  max-width: 360px;
   max-height: min(70vh, 560px);
   overflow-y: auto;
   padding: 6px;
@@ -2381,15 +2381,21 @@ textarea.input {
   height: 10px;
 }
 
+/* The label keeps its full width; when a row is tight it is the hint that gets cut short. */
 .menu-label {
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 auto;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .menu-hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
   color: var(--faint);
 }
@@ -3223,4 +3229,73 @@ textarea.input {
 
 .steps strong {
   color: var(--text);
+}
+
+/* ---------- settings ---------- */
+
+.setting-group {
+  margin: 18px 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.setting-group:first-child {
+  margin-top: 0;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.setting-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.setting-title {
+  font-weight: 600;
+}
+
+.setting-note {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.setting-control {
+  flex: none;
+}
+
+.switch {
+  width: 42px;
+  height: 24px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  transition: background 0.15s;
+}
+
+.switch span {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.15s, background 0.15s;
+}
+
+.switch.on {
+  background: var(--accent);
+}
+
+.switch.on span {
+  background: #fff;
+  transform: translateX(18px);
 }
