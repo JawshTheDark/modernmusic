@@ -151,6 +151,8 @@ export interface YtApi {
   artist(id: string): Promise<ArtistDetail>
   radio(videoId: string): Promise<Track[]>
   track(videoId: string): Promise<Track | null>
+  /** YouTube Music's own history page: its headings ("Today", "Last week", a month…) with the songs under each */
+  history(): Promise<{ heading: string; tracks: Track[] }[]>
   /** true when YouTube Music files this video as an audio track rather than a video */
   isSong(videoId: string): Promise<boolean>
   like(videoId: string, liked: boolean): Promise<void>
@@ -192,6 +194,13 @@ export interface Lyrics {
   plain?: string
   /** true when the song is marked as having no words */
   instrumental?: boolean
+}
+
+/** Plays read from a Google Takeout history file. */
+export interface TakeoutImport {
+  plays: { videoId: string; title: string; artist: string; time: number }[]
+  /** entries that were not YouTube Music songs */
+  skipped: number
 }
 
 /** What a look at the project's GitHub releases found. */
@@ -296,7 +305,7 @@ export interface SharedLinkInfo {
   type?: string
 }
 
-export type StoreName = 'meta' | 'library' | 'session' | 'link'
+export type StoreName = 'meta' | 'library' | 'session' | 'link' | 'plays'
 
 /** What the preload script exposes on `window.api`. */
 export interface Bridge {
@@ -315,6 +324,8 @@ export interface Bridge {
   info(): Promise<AppInfo>
   /** looks the song's lyrics up on LRCLIB (an open lyrics database) by title, artist, album and length */
   lyrics(song: { title: string; artist: string; album?: string; duration?: number }): Promise<Lyrics | null>
+  /** lets the user pick a Takeout watch-history.json and reads the YouTube Music plays out of it; null if they cancel */
+  takeout(): Promise<TakeoutImport | null>
   /** asks GitHub for the latest release and compares it with this copy */
   checkUpdate(): Promise<UpdateInfo>
   openExternal(url: string): Promise<void>

@@ -46,7 +46,7 @@ works with friends who use Spotify or Apple Music.
 | **Tidy up** | Select several playlists to delete or merge. Merge playlists that share a name (every song kept once), or delete the empty ones. Each playlist is re-read from YouTube first and the confirmation lists what it holds. |
 | **Find anything** | Search covers your own playlists and says which ones hold each song. See every song that sits in more than one playlist, and swap songs YouTube has pulled for their closest replacement. |
 | **Sort and filter** | Any playlist by title, artist, album, length, most played or recently played; show only liked, never-played or unavailable songs. Nothing changes on YouTube unless you save the order. |
-| **History** | Every play with its day and time, searchable, with a date picker. |
+| **History** | Every play with its day and time, searchable, with a date picker. Import the rest from YouTube Music's own history, or your whole account's record from a Google Takeout file. |
 | **Folders, tags, smart playlists** | Group playlists into folders, label songs with tags, and build playlists from rules (artist, tag, play count, last played, length…) that can be published to YouTube. |
 | **Mixes** | Start a radio-style mix from a song, a selection, a playlist, an album or an artist. |
 | **Likes** | Heart and thumbs-down, both sent to YouTube. |

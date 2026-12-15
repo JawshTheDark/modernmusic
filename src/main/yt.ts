@@ -588,6 +588,39 @@ export function createYt(transport: Transport): YtApi {
       return queue.find((t) => t.videoId === videoId) ?? queue[0] ?? null
     },
 
+    /** YouTube Music's history page, section by section. It lists each song once, under a
+     *  heading that says roughly when it was last played. Signed-in accounts only. */
+    async history(): Promise<{ heading: string; tracks: Track[] }[]> {
+      const out: { heading: string; tracks: Track[] }[] = []
+      const collect = (node: J): void => {
+        for (const shelf of findAll(node, 'musicShelfRenderer')) {
+          const heading = text(shelf.title) || ''
+          const tracks: Track[] = []
+          for (const item of shelf.contents ?? []) {
+            const parsed = parseListItem(item.musicResponsiveListItemRenderer)
+            if (parsed && 'track' in parsed) {
+              const { setVideoId: _entry, ...track } = parsed.track
+              tracks.push(track)
+            }
+          }
+          if (tracks.length === 0) continue
+          const last = out[out.length - 1]
+          // a later instalment can carry on the section the previous one ended in
+          if (last && (heading === '' || heading === last.heading)) last.tracks.push(...tracks)
+          else out.push({ heading, tracks })
+        }
+      }
+      let res = await api('browse', { browseId: 'FEmusic_history' })
+      collect(res)
+      for (let page = 0; page < 60; page++) {
+        const token = nextToken(res)
+        if (!token) break
+        res = await more('browse', token)
+        collect(res)
+      }
+      return out
+    },
+
     /** Whether YouTube Music files this video as an audio track (the "Artist - Topic" uploads
      *  behind its songs) rather than a music video or an ordinary YouTube video. Used to
      *  decide whether a plain youtube.com link is a song that belongs in this app. */

@@ -3212,3 +3212,15 @@ textarea.input {
   width: min(22vh, 170px);
   height: min(22vh, 170px);
 }
+
+.steps {
+  margin: 8px 0 10px;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  line-height: 1.45;
+}
+
+.steps strong {
+  color: var(--text);
+}

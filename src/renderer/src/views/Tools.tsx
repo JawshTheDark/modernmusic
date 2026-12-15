@@ -3,7 +3,7 @@
 // playlists.
 
 import { useMemo, useState, type ReactNode } from 'react'
-import { CopyMinus, History, ListMusic, Search, Wrench, X } from 'lucide-react'
+import { CopyMinus, Download, History, ListMusic, Search, Wrench, X } from 'lucide-react'
 import type { PlaylistDetail, Track } from '../../../shared/types'
 import { Art, Spinner } from '../components/Basics'
 import { askConfirm } from '../components/Dialogs'
@@ -12,9 +12,10 @@ import { errText, yt } from '../lib/api'
 import { mapLimit, matchOnYouTube } from '../lib/match'
 import { artistNames, cx, plural } from '../lib/util'
 import { LIKED, loadPlaylist, removeFromPlaylist, useLibrary } from '../state/library'
-import { useMeta } from '../state/meta'
+import { useMeta, type Play } from '../state/meta'
 import { playTracks } from '../state/player'
-import { navigate, openMenu, toast } from '../state/ui'
+import { navigate, openMenu, openMenuAt, toast } from '../state/ui'
+import { importFromTakeout, importFromYouTube } from '../lib/historyImport'
 import { Hero, PlayButtons } from './Collection'
 
 const hay = (t: Track): string => `${t.title}\n${artistNames(t)}\n${t.album?.name ?? ''}`.toLowerCase()
@@ -52,7 +53,7 @@ export function HistoryView(): ReactNode {
   // as the one play each that is known about.
   const entries = useMemo(() => {
     const logged = new Set(plays.map(([id]) => id))
-    const old: Array<[string, number]> = Object.entries(stats)
+    const old: Play[] = Object.entries(stats)
       .filter(([id]) => !logged.has(id))
       .map(([id, s]) => [id, s.last])
     return [...old, ...plays].sort((a, b) => b[1] - a[1])
@@ -70,11 +71,11 @@ export function HistoryView(): ReactNode {
     [entries, known, q, day]
   )
   const groups = useMemo(() => {
-    const out: { day: string; rows: { track: Track; time: number }[] }[] = []
-    for (const [id, time] of matching.slice(0, shown)) {
+    const out: { day: string; rows: { track: Track; time: number; rough: boolean }[] }[] = []
+    for (const [id, time, source] of matching.slice(0, shown)) {
       const d = dayOf(time)
       if (out.length === 0 || out[out.length - 1].day !== d) out.push({ day: d, rows: [] })
-      out[out.length - 1].rows.push({ track: known[id], time })
+      out[out.length - 1].rows.push({ track: known[id], time, rough: source === 'y' })
     }
     return out
   }, [matching, known, shown])
@@ -105,6 +106,18 @@ export function HistoryView(): ReactNode {
             <X size={14} /> All days
           </button>
         )}
+        <div className="grow" />
+        <button
+          className="btn"
+          onClick={(e) =>
+            openMenuAt(e.currentTarget, [
+              { label: 'From YouTube Music', icon: <Download size={15} />, hint: 'quick, rough dates', onClick: () => void importFromYouTube() },
+              { label: 'From a Google Takeout file…', icon: <Download size={15} />, hint: 'every play, exact times', onClick: () => void importFromTakeout() }
+            ])
+          }
+        >
+          <Download size={15} /> Import
+        </button>
       </div>
       {entries.length === 0 ? (
         <div className="empty">Songs you play in this app show up here, every play, with the day and time.</div>
@@ -125,7 +138,9 @@ export function HistoryView(): ReactNode {
                 onDoubleClick={() => playTracks([r.track])}
                 onContextMenu={(e) => openMenu(e, trackMenu([r.track]))}
               >
-                <span className="history-time">{new Date(r.time).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</span>
+                <span className="history-time" title={r.rough ? 'From YouTube Music’s history, which only says roughly when' : undefined}>
+                  {r.rough ? 'around then' : new Date(r.time).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                </span>
                 <Art src={r.track.thumb} size={36} />
                 <div className="find-text">
                   <div className="find-title">{r.track.title}</div>

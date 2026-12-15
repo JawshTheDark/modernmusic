@@ -17,6 +17,7 @@ const bridge: Bridge = {
   writeStore: (name, data) => ipcRenderer.invoke('store:write', name, data),
   info: () => ipcRenderer.invoke('app:info'),
   lyrics: (song) => ipcRenderer.invoke('lyrics', song),
+  takeout: () => ipcRenderer.invoke('history:takeout'),
   checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
   openExternal: (url) => ipcRenderer.invoke('app:open', url),
   takeLink: () => ipcRenderer.invoke('app:takeLink'),

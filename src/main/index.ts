@@ -5,13 +5,14 @@ import { randomInt } from 'crypto'
 import { spawn, type ChildProcess } from 'child_process'
 import { PlayerHost, chromeUserAgent } from './player'
 import { Decks } from './decks'
+import { parseTakeout } from './takeout'
 import { createYt } from './yt'
 import { LinkServer } from './link'
 import { readStore, writeStore } from './store'
 import { createSpotify } from './spotify'
 import { startLinuxViz } from './viz-linux'
 import { buildFirefoxAddon, FIREFOX_ADDON_FILE } from './firefox'
-import type { AppEvent, AppInfo, LinkCookie, LinkInfo, Lyrics, NowPlayingMeta, SharedLinkInfo, SpotifyApi, UpdateInfo, YtApi } from '../shared/types'
+import type { AppEvent, AppInfo, LinkCookie, LinkInfo, Lyrics, NowPlayingMeta, SharedLinkInfo, SpotifyApi, TakeoutImport, UpdateInfo, YtApi } from '../shared/types'
 
 // Development switches (ignored in a packaged build).
 const dev = !app.isPackaged
@@ -435,6 +436,22 @@ function registerIpc(): void {
       default:
         throw new Error('Unknown link command: ' + command)
     }
+  })
+
+  // A Google Takeout history file: read here (it can be tens of megabytes) and only the
+  // YouTube Music plays are passed on.
+  ipcMain.handle('history:takeout', async (event): Promise<TakeoutImport | null> => {
+    fromApp(event)
+    if (!win) throw new Error('No window')
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Choose watch-history.json from your Google Takeout',
+      properties: ['openFile'],
+      filters: [{ name: 'Takeout history', extensions: ['json', 'html'] }]
+    })
+    if (res.canceled || res.filePaths.length === 0) return null
+    const stat = await fs.stat(res.filePaths[0])
+    if (stat.size > 600 * 1024 * 1024) throw new Error('That file is too large to be a history file')
+    return parseTakeout(await fs.readFile(res.filePaths[0], 'utf8'))
   })
 
   ipcMain.handle('backup', async (event, command: string, payload?: unknown): Promise<unknown> => {

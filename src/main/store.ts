@@ -6,7 +6,7 @@ import { promises as fs } from 'fs'
 import { join } from 'path'
 import type { StoreName } from '../shared/types'
 
-const NAMES: ReadonlySet<string> = new Set<StoreName>(['meta', 'library', 'session', 'link'])
+const NAMES: ReadonlySet<string> = new Set<StoreName>(['meta', 'library', 'session', 'link', 'plays'])
 const dir = (): string => join(app.getPath('userData'), 'data')
 const fileFor = (name: string): string => {
   if (!NAMES.has(name)) throw new Error('Unknown store: ' + name)
