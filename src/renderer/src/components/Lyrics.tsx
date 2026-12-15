@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ListMusic } from 'lucide-react'
 import type { Lyrics, Track } from '../../../shared/types'
-import { artistNames, cx } from '../lib/util'
+import { artistNames, cx, scrollWithin } from '../lib/util'
 import { seek, usePlayer } from '../state/player'
 import { useUI } from '../state/ui'
 import { Spinner } from './Basics'
@@ -78,7 +78,7 @@ export function LyricsPanel(): ReactNode {
   const box = useRef<HTMLDivElement>(null)
   const id = track?.videoId
   useEffect(() => {
-    box.current?.querySelector('.lyric.now')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    scrollWithin(box.current, '.lyric.now', 'center')
   }, [current, id])
 
   return (

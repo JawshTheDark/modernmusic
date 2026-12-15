@@ -87,3 +87,21 @@ export function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: numb
 }
 
 export const cx = (...parts: Array<string | false | null | undefined>): string => parts.filter(Boolean).join(' ')
+
+/**
+ * Scrolls a list so one of its rows is in view, moving only that list. (scrollIntoView also
+ * scrolls every box above it, the window included, which shoves the whole app up the screen.)
+ */
+export function scrollWithin(box: HTMLElement | null, selector: string, where: 'center' | 'nearest'): void {
+  const el = box?.querySelector<HTMLElement>(selector)
+  if (!box || !el) return
+  const b = box.getBoundingClientRect()
+  const e = el.getBoundingClientRect()
+  const top = e.top - b.top + box.scrollTop // the row's place in the list's own content
+  let to = box.scrollTop
+  if (where === 'center') to = top - (box.clientHeight - e.height) / 2
+  else if (e.top < b.top) to = top - 8
+  else if (e.bottom > b.bottom) to = top - box.clientHeight + e.height + 8
+  else return
+  box.scrollTo({ top: Math.max(0, to), behavior: 'smooth' })
+}

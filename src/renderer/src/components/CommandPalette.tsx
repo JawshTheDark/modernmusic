@@ -8,7 +8,7 @@ import { exportBackup, importBackup } from '../lib/backup'
 import { isMusicLink, openSharedLink } from '../lib/share'
 import { openCompare } from './PlaylistCompare'
 import { openSpotify, openTransfer } from './Spotify'
-import { cx } from '../lib/util'
+import { cx, scrollWithin } from '../lib/util'
 import { LIKED, useLibrary } from '../state/library'
 import { addFolder, useMeta } from '../state/meta'
 import { cycleRepeat, next, prev, toggle, toggleShuffle } from '../state/player'
@@ -107,7 +107,7 @@ export function CommandPalette(): ReactNode {
 
   useEffect(() => setActive(0), [query])
   useEffect(() => {
-    listRef.current?.querySelector('.palette-item.active')?.scrollIntoView({ block: 'nearest' })
+    scrollWithin(listRef.current, '.palette-item.active', 'nearest')
   }, [active])
 
   const run = (i: number): void => results[i]?.run()

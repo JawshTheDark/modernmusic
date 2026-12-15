@@ -29,7 +29,7 @@ import {
 } from 'lucide-react'
 import { trackMenu } from '../lib/actions'
 import { endDrag, getDrag, startDrag } from '../lib/dnd'
-import { artistNames, cx, fmtTime } from '../lib/util'
+import { artistNames, cx, fmtTime, scrollWithin } from '../lib/util'
 import { createPlaylist, setDisliked, setLiked, useLibrary } from '../state/library'
 import {
   clearQueue,
@@ -298,7 +298,7 @@ export function QueuePanel(): ReactNode {
   const lyricsOpen = useUI((s) => s.lyricsOpen)
 
   useEffect(() => {
-    list.current?.querySelector('.q-item.current')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    scrollWithin(list.current, '.q-item.current', 'nearest')
   }, [currentUid])
 
   // Something dragged from inside the app is known in full; something dragged in from
