@@ -59,6 +59,7 @@ import { navigate, openMenu, openMenuAt, openVisual, toast, toggleQueue, useUI, 
 import { droppedLinks, openSharedLink } from '../lib/share'
 import { useTogether } from '../state/together'
 import { LyricsPanel } from './Lyrics'
+import { keyName } from './Shortcuts'
 import { openTogether } from './Together'
 import { Art } from './Basics'
 import { askText } from './Dialogs'
@@ -335,6 +336,7 @@ export function QueuePanel(): ReactNode {
   const currentUid = queue[index]?.uid
   const lyricsOpen = useUI((s) => s.lyricsOpen)
   const canRestore = usePlayer((s) => s.canRestore)
+  const following = useTogether((s) => s.role === 'guest')
   const room = useTogether((s) => (s.role === 'none' ? null : s.away ? 'Reconnecting…' : s.role === 'guest' ? `With ${s.people[0]?.name ?? '…'}` : s.people.length < 2 ? 'Waiting for friends' : `${s.people.length} listening`))
 
   useEffect(() => {
@@ -409,8 +411,8 @@ export function QueuePanel(): ReactNode {
           >
             <ListPlus size={16} />
           </button>
-          {canRestore && (
-            <button className="icon-btn small" title="Bring back the last queue (Ctrl+Z)" aria-label="Bring back the last queue" onClick={() => restoreQueue()}>
+          {canRestore && !following && (
+            <button className="icon-btn small" title={`Bring back the last queue (${keyName('Ctrl + Z')})`} aria-label="Bring back the last queue" onClick={() => restoreQueue()}>
               <Undo2 size={16} />
             </button>
           )}
@@ -487,6 +489,11 @@ export function QueuePanel(): ReactNode {
               </div>
               <div className="q-sub">
                 {q.auto && <span className="q-auto">Autoplay</span>}
+                {room && q.by && (
+                  <span className="q-auto" title={`Added by ${q.by.name}`}>
+                    {q.by.name}
+                  </span>
+                )}
                 {artistNames(q.track)}
               </div>
             </div>

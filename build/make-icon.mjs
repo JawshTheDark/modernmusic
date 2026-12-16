@@ -1,4 +1,4 @@
-// Generates build/icon.ico and build/icon.png — the app mark: a rounded square with a
+// Generates build/icon.ico, build/icon.png and build/icon-mac.png — the app mark: a rounded square with a
 // pink→orange gradient and a white play triangle. No image libraries: raw RGBA → PNG (zlib)
 // → ICO (a PNG-payload entry, valid on Windows Vista+).
 
@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 const dir = dirname(fileURLToPath(import.meta.url))
-const SIZE = 256
 
+function draw(SIZE, inset, radius) {
 // --- draw into an RGBA buffer ---
 const px = Buffer.alloc(SIZE * SIZE * 4)
 const lerp = (a, b, t) => a + (b - a) * t
@@ -17,8 +17,6 @@ const A = [0xff, 0x4d, 0x6d] // --accent
 const B = [0xff, 0x8a, 0x4c] // --accent-2
 
 // rounded-rect coverage with a little anti-aliasing
-const radius = 56
-const inset = 10
 const cover = (x, y) => {
   const lo = inset
   const hi = SIZE - inset
@@ -99,13 +97,18 @@ for (let y = 0; y < SIZE; y++) {
   raw[y * (SIZE * 4 + 1)] = 0
   px.copy(raw, y * (SIZE * 4 + 1) + 1, y * SIZE * 4, (y + 1) * SIZE * 4)
 }
-const png = Buffer.concat([
+return Buffer.concat([
   Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
   chunk('IHDR', ihdr),
   chunk('IDAT', deflateSync(raw, { level: 9 })),
   chunk('IEND', Buffer.alloc(0))
 ])
+}
+
+const png = draw(256, 10, 56)
 writeFileSync(join(dir, 'icon.png'), png)
+// Mac icons are larger and leave a margin around the square.
+writeFileSync(join(dir, 'icon-mac.png'), draw(1024, 100, 185))
 
 // --- wrap the PNG in an ICO ---
 const ico = Buffer.alloc(6 + 16)

@@ -8,6 +8,7 @@ import type { NowPlaying } from '../../../shared/types'
 import { cx, fmtTime } from '../lib/util'
 import { usePlayer } from '../state/player'
 import { useLyrics } from './Lyrics'
+import { mainKey } from './Shortcuts'
 
 /** How far the player gets between two reports, so the bar and the lyrics move smoothly. */
 function useNow(): NowPlaying | null {
@@ -45,8 +46,8 @@ export function Mini(): ReactNode {
       if (e.code === 'Space' && !(e.target as HTMLElement).closest('button')) {
         e.preventDefault()
         window.api.miniDo('toggle')
-      } else if (e.ctrlKey && e.key === 'ArrowRight') window.api.miniDo('next')
-      else if (e.ctrlKey && e.key === 'ArrowLeft') window.api.miniDo('prev')
+      } else if (mainKey(e) && e.key === 'ArrowRight') window.api.miniDo('next')
+      else if (mainKey(e) && e.key === 'ArrowLeft') window.api.miniDo('prev')
       else if (e.key === 'Escape') void window.api.mini('expand')
     }
     window.addEventListener('keydown', onKey)

@@ -16,6 +16,8 @@ export interface QueueItem {
   order: number
   /** added automatically by radio/autoplay */
   auto?: boolean
+  /** who added it, in a shared room */
+  by?: { id: string; name: string }
 }
 
 export type Status = 'idle' | 'loading' | 'playing' | 'paused' | 'buffering'
@@ -86,7 +88,8 @@ const engine = (command: string, ...args: unknown[]): void => {
   window.api.player(command, ...args).catch((err) => toast(errText(err), { kind: 'error' }))
 }
 
-const toItems = (tracks: Track[], auto = false): QueueItem[] =>
+/** New queue entries for these songs. */
+export const toItems = (tracks: Track[], auto = false): QueueItem[] =>
   tracks.map((track) => ({ uid: uid(), track, order: orderCounter++, ...(auto ? { auto: true } : {}) }))
 
 const playable = (tracks: Track[]): Track[] => tracks.filter((t) => !t.unavailable)
@@ -103,20 +106,28 @@ const metaOf = (t: Track): NowPlayingMeta => ({
 // In a room someone else hosts, this player follows theirs. The functions below that change the
 // queue or the playback then pass the wish on to the host instead of acting on it.
 
+/** Where in a queue something goes. A spot is named by its neighbours rather than by a number,
+ *  so it is still the right spot if the queue has moved on by the time the host hears of it. */
+export type Place = { at: 'next' } | { at: 'end' } | { at: 'spot'; after: string | null; before: string | null }
+
 export interface Guest {
-  add(tracks: Track[], next: boolean): void
-  ask(action: 'toggle' | 'next' | 'prev' | 'seek' | 'jump', value?: number): void
+  add(tracks: Track[], place: Place): void
+  remove(uids: string[]): void
+  move(uids: string[], place: Place): void
+  clearUpcoming(): void
+  jump(uid: string): void
+  ask(action: 'toggle' | 'next' | 'prev' | 'seek' | 'shuffle' | 'repeat', value?: number): void
   /** something only the host can do */
   refuse(): void
   leave(): void
 }
 let guest: Guest | null = null
 /** what this player had before joining, to go back to afterwards */
-let own: { queue: QueueItem[]; index: number; time: number } | null = null
+let own: Pick<PlayerState, 'queue' | 'index' | 'time' | 'rate' | 'shuffle' | 'repeat'> | null = null
 
 export function startFollowing(as: Guest): void {
-  const s = get()
-  own = { queue: s.queue, index: s.index, time: s.time }
+  const { queue, index, time, rate, shuffle, repeat } = get()
+  own = { queue, index, time, rate, shuffle, repeat }
   guest = as
 }
 
@@ -125,8 +136,13 @@ export function stopFollowing(): void {
   guest = null
   const back = own
   own = null
+  steady()
   engine('stop')
-  set({ queue: back?.queue ?? [], index: -1, status: 'idle', time: 0, duration: 0, loaded: 0, ad: false })
+  set({ queue: back?.queue ?? [], index: -1, status: 'idle', time: 0, duration: 0, loaded: 0, ad: false, shuffle: back?.shuffle ?? false, repeat: back?.repeat ?? 'off' })
+  if (back && back.rate !== get().rate) {
+    set({ rate: back.rate })
+    engine('rate', back.rate)
+  }
   if (back && back.index >= 0) start(back.index, { autoplay: false, at: back.time })
 }
 
@@ -139,13 +155,15 @@ export function exactTime(): number {
 
 export interface Shared {
   /** present when the list itself changed */
-  queue?: Track[]
+  queue?: QueueItem[]
   index: number
   playing: boolean
   /** false while the host is still loading the song, when its position means little */
   steady: boolean
   time: number
   rate: number
+  shuffle: boolean
+  repeat: Repeat
 }
 
 // Starting or moving within a song takes a moment, by which the host is ahead again. How long
@@ -153,54 +171,89 @@ export interface Shared {
 let lead = 0.3
 let correctedAt = 0
 
+// A small difference is made up by playing very slightly faster or slower, which can't be
+// heard; only a large one is worth the gap that jumping makes.
+const NUDGE = 0.06
+let nudging: ReturnType<typeof setTimeout> | null = null
+
+function nudge(off: number): void {
+  if (nudging) clearTimeout(nudging)
+  engine('rate', get().rate * (off > 0 ? 1 + NUDGE : 1 - NUDGE))
+  nudging = setTimeout(steady, Math.min(4000, (Math.abs(off) / NUDGE) * 1000))
+}
+/** Back to the ordinary speed. */
+function steady(): void {
+  if (!nudging) return
+  clearTimeout(nudging)
+  nudging = null
+  engine('rate', get().rate)
+}
+
 /** Brings this player in line with the host's. */
 export function follow(to: Shared): void {
   if (!guest) return
   const before = currentItem()
-  if (to.queue) {
-    const queue = toItems(to.queue)
-    const at = queue[to.index]
-    if (before && at?.track.videoId === before.track.videoId) at.uid = before.uid
-    set({ queue, index: to.index })
-  }
+  if (to.queue) set({ queue: to.queue, index: to.index })
+  if (get().shuffle !== to.shuffle || get().repeat !== to.repeat) set({ shuffle: to.shuffle, repeat: to.repeat })
   const item = get().queue[to.index]
   if (!item) {
+    steady()
     if (before) engine('stop')
     set({ index: -1, status: 'idle', time: 0, duration: 0 })
     return
   }
   if (get().rate !== to.rate) {
+    steady()
     set({ rate: to.rate })
     engine('rate', to.rate)
   }
   if (!before || before.track.videoId !== item.track.videoId) {
-    start(to.index, { autoplay: to.playing, at: to.time > 1 ? to.time + lead : 0 })
+    steady()
     correctedAt = Date.now()
+    // The next song was made ready on the second player, so it can start at once.
+    if (to.playing && to.time < 2 && before && cuedFor === before.uid + item.uid) crossTo(to.index, 0)
+    else start(to.index, { autoplay: to.playing, at: to.time > 1 ? to.time + lead : 0 })
     return
   }
+  if (before.uid !== item.uid) countedFor = null // the same song twice in a row is two listens
   set({ index: to.index })
   const s = get()
   if (to.playing && (s.status === 'paused' || s.status === 'idle')) {
     set({ status: 'loading' })
     engine('play')
   } else if (!to.playing && s.status !== 'paused') {
+    steady()
     set({ status: 'paused' })
     engine('pause')
   }
   if (s.ad || !to.steady) return
   const off = to.time - exactTime()
+  const apart = Math.abs(off)
   const since = Date.now() - correctedAt
   if (!to.playing) {
-    if (Math.abs(off) > 0.7 && since > 1500) move(to.time)
-  } else if (s.status === 'playing' && (Math.abs(off) > 5 ? since > 2500 : Math.abs(off) > 0.8 && since > 5000)) {
-    if (since < 20000 && Math.abs(off) < 5) lead = Math.max(0, Math.min(3, lead + off))
-    move(to.time + lead)
+    if (apart > 0.3 && since > 1500) move(to.time)
+  } else if (s.status === 'playing') {
+    if (apart > 1.2 && since > 2500) {
+      if (since < 20000 && apart < 5) lead = Math.max(0, Math.min(3, lead + off))
+      move(to.time + lead)
+    } else if (apart > 0.1 && apart <= 1.2) nudge(off)
+    else steady()
   }
   function move(time: number): void {
+    steady()
     correctedAt = Date.now()
     set({ time })
     engine('seek', time)
   }
+}
+
+/** Makes the song after this one ready a little ahead, so it starts when the host's does. */
+function readyNext(s: PlayerState, item: QueueItem, time: number, duration: number): void {
+  if (s.status !== 'playing' || duration <= 0 || duration - time > 20) return
+  const next = s.queue[followingIndex(s)]
+  if (!next || next.track.videoId === item.track.videoId || cuedFor === item.uid + next.uid) return
+  cuedFor = item.uid + next.uid
+  engine('cue', next.track.videoId, metaOf(next.track))
 }
 
 // ---------- going back to the queue before ----------
@@ -308,7 +361,7 @@ function underway(videoId: string): boolean {
 export function playTracks(tracks: Track[], at?: number, options: { shuffle?: boolean; keep?: boolean } = {}): void {
   const startIndex = at ?? 0
   // one song picked out of a list is that song; a Play button is the whole list
-  if (guest) return guest.add(at !== undefined && !options.shuffle ? [tracks[at]] : tracks, false)
+  if (guest) return guest.add(options.shuffle ? shuffled(tracks) : at !== undefined ? [tracks[at]] : tracks, { at: 'end' })
   const list = playable(tracks)
   if (list.length === 0) {
     toast('Nothing playable here', { kind: 'error' })
@@ -350,7 +403,7 @@ function alreadyQueued(list: Track[]): boolean {
 }
 
 export function playNext(tracks: Track[]): void {
-  if (guest) return guest.add(tracks, true)
+  if (guest) return guest.add(tracks, { at: 'next' })
   const list = playable(tracks)
   if (list.length === 0) return
   const s = get()
@@ -362,7 +415,7 @@ export function playNext(tracks: Track[]): void {
 }
 
 export function addToQueue(tracks: Track[], options: { quiet?: boolean } = {}): void {
-  if (guest) return guest.add(tracks, false)
+  if (guest) return guest.add(tracks, { at: 'end' })
   const list = playable(tracks)
   if (list.length === 0) return
   const s = get()
@@ -374,7 +427,7 @@ export function addToQueue(tracks: Track[], options: { quiet?: boolean } = {}): 
 /** Plays these straight away without throwing the queue away: they go in right after the
  *  current song and playback jumps to the first of them. */
 export function playNow(tracks: Track[]): void {
-  if (guest) return guest.add(tracks, true)
+  if (guest) return guest.add(tracks, { at: 'next' })
   const list = playable(tracks)
   if (list.length === 0) return
   const s = get()
@@ -389,15 +442,32 @@ export function playNow(tracks: Track[]): void {
 
 /** Insert at a queue position (used by drag and drop). */
 export function insertAt(tracks: Track[], position: number): void {
-  if (guest) return guest.add(tracks, false)
+  const s = get()
+  const at = Math.max(0, Math.min(position, s.queue.length))
+  const place: Place = { at: 'spot', after: s.queue[at - 1]?.uid ?? null, before: s.queue[at]?.uid ?? null }
+  if (guest) return guest.add(tracks, place)
   const list = playable(tracks)
   if (list.length === 0) return
-  const s = get()
   if (s.queue.length === 0) return playTracks(list)
-  const at = Math.max(0, Math.min(position, s.queue.length))
+  putIn(toItems(list), place)
+}
+
+function resolve(queue: QueueItem[], index: number, place: Place): number {
+  if (place.at === 'next') return index + 1
+  if (place.at === 'end') return queue.length
+  const after = place.after === null ? -1 : queue.findIndex((q) => q.uid === place.after)
+  if (after >= 0) return after + 1
+  const before = place.before === null ? -1 : queue.findIndex((q) => q.uid === place.before)
+  return before >= 0 ? before : queue.length
+}
+
+/** Puts entries into the queue as it is here, without starting anything. */
+export function putIn(items: QueueItem[], place: Place): void {
+  const s = get()
+  const at = resolve(s.queue, s.index, place)
   const queue = s.queue.slice()
-  queue.splice(at, 0, ...toItems(list))
-  set({ queue, index: at <= s.index ? s.index + list.length : s.index })
+  queue.splice(at, 0, ...items)
+  set({ queue, index: at <= s.index ? s.index + items.length : s.index })
 }
 
 /** Candidates that are not already queued — by video, or as the same song in another upload
@@ -433,13 +503,13 @@ export async function startRadio(track: Track): Promise<void> {
  *  set rather than one song. `append` adds the mix after what is already queued instead of
  *  replacing it. */
 export async function startMix(seeds: Track[], options: { append?: boolean } = {}): Promise<void> {
-  if (guest) return guest.refuse()
   const pool = playable(seeds)
   if (pool.length === 0) {
     toast('Nothing here to build a mix from', { kind: 'error' })
     return
   }
-  const append = !!options.append && get().queue.length > 0
+  // in someone else's room a mix joins the queue; it can't replace it
+  const append = !!guest || (!!options.append && get().queue.length > 0)
   if (!append && pool.length === 1) return startRadio(pool[0])
   let picks = pool.length === 1 ? pool : shuffled(pool).slice(0, 4)
   // If one of these songs is playing already, the mix grows out of it instead of cutting it off.
@@ -462,6 +532,7 @@ export async function startMix(seeds: Track[], options: { append?: boolean } = {
       toast('Could not build a mix from that', { kind: 'error' })
       return
     }
+    if (guest) return guest.add(mixed, { at: 'end' })
     set({ queue: [...s.queue, ...toItems(mixed, true)] })
     toast(append ? `Added a ${mixed.length}-song mix to the queue` : `Mix ready — ${mixed.length} songs up next`)
   } catch (err) {
@@ -555,12 +626,12 @@ export function toggleMute(): void {
 
 export function jumpTo(itemUid: string): void {
   const i = get().queue.findIndex((q) => q.uid === itemUid)
-  if (i >= 0 && guest) return guest.ask('jump', i)
+  if (i >= 0 && guest) return guest.jump(itemUid)
   if (i >= 0) start(i)
 }
 
 export function removeFromQueue(uids: string[]): void {
-  if (guest) return guest.refuse()
+  if (guest) return guest.remove(uids)
   const s = get()
   const gone = new Set(uids)
   const current = currentItem(s)
@@ -582,20 +653,38 @@ export function removeFromQueue(uids: string[]): void {
 }
 
 export function moveInQueue(uids: string[], beforeUid: string | null): void {
-  if (guest) return guest.refuse()
+  const moving = new Set(uids)
+  const rest = get().queue.filter((q) => !moving.has(q.uid))
+  const at = beforeUid ? rest.findIndex((q) => q.uid === beforeUid) : -1
+  const place: Place = { at: 'spot', after: rest[(at < 0 ? rest.length : at) - 1]?.uid ?? null, before: at < 0 ? null : beforeUid }
+  if (guest) guest.move(uids, place)
+  else moveTo(uids, place)
+}
+
+/** Moves entries within the queue as it is here. */
+export function moveTo(uids: string[], place: Place): void {
   const s = get()
   const moving = new Set(uids)
   const current = currentItem(s)
   const moved = s.queue.filter((q) => moving.has(q.uid))
   const rest = s.queue.filter((q) => !moving.has(q.uid))
-  const at = beforeUid ? rest.findIndex((q) => q.uid === beforeUid) : -1
-  const queue = at < 0 ? [...rest, ...moved] : [...rest.slice(0, at), ...moved, ...rest.slice(at)]
+  // "next" counts from the song that is playing, wherever that is once the others are lifted out
+  const at = resolve(rest, current ? rest.indexOf(current) : -1, place)
+  const queue = [...rest.slice(0, at), ...moved, ...rest.slice(at)]
+  set({ queue, index: current ? queue.indexOf(current) : s.index })
+}
+
+/** Takes out entries other than the playing one, here only. */
+export function takeOut(uids: string[]): void {
+  const s = get()
+  const current = currentItem(s)
+  const queue = s.queue.filter((q) => q === current || !uids.includes(q.uid))
   set({ queue, index: current ? queue.indexOf(current) : s.index })
 }
 
 /** Drops everything after the song that is playing. */
 export function clearUpcoming(): void {
-  if (guest) return guest.refuse()
+  if (guest) return guest.clearUpcoming()
   const s = get()
   keepQueue()
   set({ queue: s.queue.slice(0, s.index + 1) })
@@ -621,7 +710,7 @@ export function clearQueue(): void {
 }
 
 export function toggleShuffle(): void {
-  if (guest) return guest.refuse()
+  if (guest) return guest.ask('shuffle')
   const s = get()
   const head = s.queue.slice(0, s.index + 1)
   const tail = s.queue.slice(s.index + 1)
@@ -630,7 +719,7 @@ export function toggleShuffle(): void {
 }
 
 export function cycleRepeat(): void {
-  if (guest) return guest.refuse()
+  if (guest) return guest.ask('repeat')
   const order: Repeat[] = ['off', 'all', 'one']
   set({ repeat: order[(order.indexOf(get().repeat) + 1) % order.length] })
 }
@@ -734,7 +823,7 @@ export function handlePlayerEvent(event: AppEvent): void {
         countedFor = item.uid
         recordPlay(item.track)
       }
-      if (event.state === 1 && !guest) blendAhead(get(), item, event.time, event.duration)
+      if (event.state === 1) (guest ? readyNext : blendAhead)(get(), item, event.time, event.duration)
       return
     }
     case 'ended': {
@@ -800,10 +889,10 @@ const snapshot = (): Saved => {
     time: mine.time,
     volume: s.volume,
     muted: s.muted,
-    shuffle: s.shuffle,
-    repeat: s.repeat,
+    shuffle: mine.shuffle,
+    repeat: mine.repeat,
     autoplay: s.autoplay,
-    rate: s.rate,
+    rate: mine.rate,
     level: s.level,
     blend: s.blend,
     queueOpen: useUI.getState().queueOpen

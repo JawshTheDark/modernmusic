@@ -12,6 +12,8 @@ import { createRelay } from '../../relay/relay.mjs'
 import { devEnv } from './prefs'
 import type { TogetherEvent, TogetherRoom } from '../shared/types'
 
+/** The relay rooms are opened on unless the user picks something else. */
+const DEFAULT_RELAY = 'https://listen.irc.so'
 /** Where this computer's own relay listens, for friends on the same network: the first of these
  *  that is free. (8798 and 8799 up are taken by Spotify's sign-in and the browser extension.) */
 const LOCAL_PORTS = [8790, 8791, 8792, 8793, 8794]
@@ -75,11 +77,10 @@ export class Together {
 
   constructor(private readonly emit: (event: TogetherEvent) => void) {}
 
-  /** Opens a new room. Without a relay address, this computer is the relay. */
+  /** Opens a new room: on the usual relay, on the one given, or ('local') on this computer. */
   async host(relay: unknown): Promise<TogetherRoom> {
-    const wanted = typeof relay === 'string' && relay.trim() !== ''
-    const remote = wanted ? relayUrl(relay) : null
-    if (wanted && !remote) throw new Error('That is not a web address')
+    const remote = relay === 'local' ? null : relayUrl(relay || DEFAULT_RELAY)
+    if (relay !== 'local' && !remote) throw new Error('That is not a web address')
     this.leave()
     let base = remote
     let publicBase = remote

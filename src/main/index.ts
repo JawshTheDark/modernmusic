@@ -51,6 +51,9 @@ function send(event: AppEvent): void {
 }
 
 const LINUX = process.platform === 'linux'
+const MAC = process.platform === 'darwin'
+/** the app is really closing, not just its window (on a Mac those are different things) */
+let quitting = false
 
 // ---- what the app does outside its own window ----
 
@@ -58,7 +61,7 @@ let now: NowPlaying | null = null
 const mini = new MiniPlayer((open) => {
   send({ type: 'mini', open })
   // closed on its own (Alt+F4, say) while the main window was put away: don't leave nothing on screen
-  if (!open && win?.isMinimized()) win.restore()
+  if (!open && !quitting && (win?.isMinimized() || (MAC && win && !win.isVisible()))) showWindow()
 })
 const taskbar = new TaskbarButtons(() => win, (action) => media(action))
 const notifier = new SongNotifier(() => !!win?.isFocused() || mini.isOpen, () => showWindow())
@@ -83,13 +86,13 @@ function bundledExtensionDir(): string {
   return app.isPackaged ? join(process.resourcesPath, 'extension') : join(app.getAppPath(), 'extension')
 }
 
-/** The folder the user loads into their browser. On Linux the shipped copy is no good for
- *  that: an AppImage is mounted at a different temporary path on every launch, and the browser
+/** The folder the user loads into their browser. On Linux and the Mac the shipped copy is no
+ *  good for that: a Mac app is a closed package in file dialogs, and an AppImage is mounted at a different temporary path on every launch, and the browser
  *  reads an unpacked extension from its folder each time it starts. So the extension is copied
  *  into the user's own data folder, which stays put, and refreshed on every launch. */
 async function extensionDir(): Promise<string> {
   const bundled = bundledExtensionDir()
-  if (!LINUX || !app.isPackaged) return bundled
+  if (!(LINUX || MAC) || !app.isPackaged) return bundled
   const stable = join(app.getPath('userData'), 'extension')
   try {
     await fs.cp(bundled, stable, { recursive: true, force: true })
@@ -194,10 +197,7 @@ function setupTrayAndShortcuts(): void {
         { label: 'Show Modern Music', click: showWindow },
         {
           label: 'Mini player',
-          click: () => {
-            mini.open()
-            win?.minimize()
-          }
+          click: openMini
         },
         { type: 'separator' },
         { label: 'Play / Pause', click: () => media('playpause') },
@@ -214,7 +214,9 @@ function setupTrayAndShortcuts(): void {
   }
   // On Linux desktops the media keys usually arrive through the desktop's own media controls
   // (MPRIS), which the player page answers by itself; these shortcuts cover the rest, and may
-  // simply be refused where the desktop keeps the keys.
+  // simply be refused where the desktop keeps the keys. A Mac's media keys arrive the same way
+  // as Linux's, and asking for them here would bring up a request for accessibility access.
+  if (MAC) return
   try {
     globalShortcut.register('MediaPlayPause', () => media('playpause'))
     globalShortcut.register('MediaNextTrack', () => media('next'))
@@ -222,6 +224,35 @@ function setupTrayAndShortcuts(): void {
   } catch {
     /* shortcuts unavailable */
   }
+}
+
+/** The menu bar. Without an Edit menu, copy and paste would not work in text boxes on a Mac. */
+function macMenu(): Menu {
+  return Menu.buildFromTemplate([
+    { role: 'appMenu' },
+    { role: 'editMenu' },
+    {
+      label: 'Controls',
+      submenu: [
+        { label: 'Play or Pause', click: () => media('playpause') },
+        { label: 'Next', accelerator: 'Cmd+Right', registerAccelerator: false, click: () => media('next') },
+        { label: 'Previous', accelerator: 'Cmd+Left', registerAccelerator: false, click: () => media('prev') },
+        { type: 'separator' },
+        { label: 'Mini Player', click: () => openMini() }
+      ]
+    },
+    {
+      label: 'Window',
+      submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'togglefullscreen' }, { role: 'close' }, { type: 'separator' }, { label: 'Modern Music', click: showWindow }]
+    }
+  ])
+}
+
+function openMini(): void {
+  mini.open()
+  // put away, rather than shrunk into the Dock
+  if (MAC) win?.hide()
+  else win?.minimize()
 }
 
 /** Music sites whose shared links the app will read a preview from. */
@@ -326,7 +357,7 @@ function createWindow(): void {
     backgroundColor: '#0b0b10',
     title: 'Modern Music',
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#00000000', symbolColor: '#c8c8d4', height: 44 },
+    ...(MAC ? { trafficLightPosition: { x: 16, y: 15 } } : { titleBarOverlay: { color: '#00000000', symbolColor: '#c8c8d4', height: 44 } }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -337,13 +368,23 @@ function createWindow(): void {
   })
   win.once('ready-to-show', () => {
     // started along with the computer: be ready, but stay out of the way
-    if (process.argv.includes(WITH_SYSTEM)) win?.minimize()
+    if (process.argv.includes(WITH_SYSTEM) || (MAC && app.getLoginItemSettings().wasOpenedAtLogin)) win?.minimize()
     else if (prefs().window?.maximized) win?.maximize()
     else win?.show()
     taskbar.update(now, true)
   })
   win.on('show', () => taskbar.update(now, true))
   onMoved(win, (box, maximized) => savePrefs({ window: { ...box, maximized } }))
+  // On a Mac the red button puts the window away and the music plays on; the Dock icon brings
+  // it back, and Cmd+Q quits.
+  win.on('close', (event) => {
+    if (!MAC || quitting) return
+    event.preventDefault()
+    if (win?.isFullScreen()) {
+      win.once('leave-full-screen', () => win?.hide())
+      win.setFullScreen(false)
+    } else win?.hide()
+  })
   win.on('closed', () => {
     takingLinks = false
     link?.stop()
@@ -659,10 +700,8 @@ function registerIpc(): void {
   })
   ipcMain.handle('mini', (event, command: string) => {
     fromAppOrMini(event)
-    if (command === 'open') {
-      mini.open()
-      win?.minimize()
-    } else if (command === 'expand') {
+    if (command === 'open') openMini()
+    else if (command === 'expand') {
       showWindow()
       mini.close()
     } else if (command === 'close') mini.close()
@@ -795,12 +834,24 @@ if (!app.requestSingleInstanceLock()) {
     else showWindow()
   })
   pendingLink = linkFromArgs(process.argv)
+  // A Mac hands links over as an event instead of on the command line.
+  app.on('open-url', (event, url) => {
+    event.preventDefault()
+    const link = incomingLink(url)
+    if (link && win) deliverLink(link)
+    else pendingLink = link ?? pendingLink
+  })
+  app.on('before-quit', () => {
+    quitting = true
+  })
+  app.on('activate', showWindow)
   void app.whenReady().then(() => {
     // Ask the system to start this app for modernmusic:// links. (Not from a development
     // run, which would register the bare Electron binary.)
     if (app.isPackaged) app.setAsDefaultProtocolClient(SCHEME)
     // Windows files notifications under this id, the one the installer's shortcut carries.
     if (app.isPackaged) app.setAppUserModelId('com.modernmusic.app')
+    if (MAC) Menu.setApplicationMenu(macMenu())
     registerIpc()
     createWindow()
     setupTrayAndShortcuts()

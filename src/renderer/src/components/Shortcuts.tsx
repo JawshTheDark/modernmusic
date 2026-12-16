@@ -16,9 +16,15 @@ interface Shortcut {
   anywhere?: boolean
 }
 
+const MAC = window.api.platform === 'darwin'
+/** Ctrl, or Cmd on a Mac (where Ctrl with the arrows belongs to the system). */
+export const mainKey = (e: { ctrlKey: boolean; metaKey: boolean }): boolean => (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)
+/** A shortcut as this computer's keyboard prints it. */
+export const keyName = (keys: string): string => (MAC ? keys.replace('Ctrl', '⌘').replace('Alt', '⌥') : keys)
+
 const plain = (key: string) => (e: KeyboardEvent) => !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === key
-const ctrl = (key: string) => (e: KeyboardEvent) => e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === key
-const alt = (key: string) => (e: KeyboardEvent) => e.altKey && !e.ctrlKey && e.key.toLowerCase() === key
+const ctrl = (key: string) => (e: KeyboardEvent) => mainKey(e) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === key
+const alt = (key: string) => (e: KeyboardEvent) => e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === key
 
 const nudge = (seconds: number): void => {
   const s = usePlayer.getState()
@@ -34,7 +40,7 @@ const GROUPS: { title: string; list: Shortcut[] }[] = [
   {
     title: 'Playing',
     list: [
-      { keys: 'Space', what: 'Play or pause', match: (e) => e.code === 'Space' && !e.ctrlKey && !e.altKey && !(e.target as HTMLElement).closest('button'), run: toggle },
+      { keys: 'Space', what: 'Play or pause', match: (e) => e.code === 'Space' && !e.ctrlKey && !e.altKey && !e.metaKey && !(e.target as HTMLElement).closest('button'), run: toggle },
       { keys: 'Ctrl + →', what: 'Next song', match: ctrl('arrowright'), run: () => next() },
       { keys: 'Ctrl + ←', what: 'Previous song', match: ctrl('arrowleft'), run: prev },
       { keys: '→', what: 'Forward 5 seconds', match: plain('arrowright'), run: () => nudge(5) },
@@ -85,7 +91,7 @@ export function openShortcuts(): void {
             {g.list.map((s) => (
               <div key={s.keys} className="shortcut">
                 <span>{s.what}</span>
-                <kbd>{s.keys}</kbd>
+                <kbd>{keyName(s.keys)}</kbd>
               </div>
             ))}
           </section>

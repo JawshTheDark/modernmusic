@@ -279,7 +279,7 @@ export function LibraryView(): ReactNode {
         <button className="btn" onClick={openCompare}>
           <ArrowLeftRight size={15} /> Compare
         </button>
-        <button className={cx('btn', choosing && 'on')} disabled={!signedIn || choosable.length === 0} title="Choose several playlists (or Ctrl-click one)" onClick={() => (choosing ? stopChoosing() : setChoosing(true))}>
+        <button className={cx('btn', choosing && 'on')} disabled={!signedIn || choosable.length === 0} title={`Choose several playlists (or ${window.api.platform === 'darwin' ? 'Cmd' : 'Ctrl'}-click one)`} onClick={() => (choosing ? stopChoosing() : setChoosing(true))}>
           <ListChecks size={15} /> {choosing ? 'Done' : 'Select'}
         </button>
         <button

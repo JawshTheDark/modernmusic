@@ -62,13 +62,14 @@ async function startsWithSystem(): Promise<boolean> {
       () => false
     )
   }
+  if (process.platform === 'darwin') return app.getLoginItemSettings().openAtLogin
   return app.getLoginItemSettings({ path: program(), args: [WITH_SYSTEM] }).openAtLogin
 }
 
 async function setStartWithSystem(on: boolean): Promise<void> {
   if (!app.isPackaged) return // a development run would register the bare Electron program
   if (process.platform !== 'linux') {
-    app.setLoginItemSettings({ openAtLogin: on, path: program(), args: [WITH_SYSTEM] })
+    app.setLoginItemSettings(process.platform === 'darwin' ? { openAtLogin: on } : { openAtLogin: on, path: program(), args: [WITH_SYSTEM] })
     return
   }
   if (!on) return fs.rm(autostartFile(), { force: true })

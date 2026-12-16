@@ -6,7 +6,7 @@
 
 **A desktop player for YouTube Music Premium, with the playlist tools YouTube Music never built.**
 
-Windows · Linux · Chrome, Edge, Brave and Firefox
+Windows · macOS · Linux · Chrome, Edge, Brave and Firefox
 
 [**Download the latest release**](https://github.com/JawshTheDark/modernmusic/releases/latest)
 
@@ -34,6 +34,7 @@ works with friends who use Spotify or Apple Music.
 - [Discord, Last.fm and ListenBrainz](#discord-lastfm-and-listenbrainz)
 - [Spotify (optional)](#spotify-optional)
 - [Firefox](#firefox)
+- [Mac notes](#mac-notes)
 - [Linux notes](#linux-notes)
 - [Build it yourself](#build-it-yourself)
 - [How it works](#how-it-works)
@@ -76,14 +77,16 @@ Get the file for your system from the [latest release](https://github.com/JawshT
 |---|---|---|
 | **Windows** | `Modern-Music-…-x64.exe` | Run the installer. |
 | **Windows, no install** | `Modern-Music-…-portable.exe` | Just run it. |
+| **macOS** | `Modern-Music-…-mac.dmg` | Open it and drag the app to Applications, then see [Mac notes](#mac-notes) for the first start. |
 | **Arch, EndeavourOS, CachyOS, Manjaro** | `modern-music-…-x64.pacman` | `sudo pacman -U modern-music-*.pacman` |
 | **Ubuntu, Debian, Mint, Pop!_OS** | `modern-music-…-amd64.deb` | `sudo apt install ./modern-music-*.deb` |
 | **Other Linux** | `modern-music-…-x86_64.AppImage` | `chmod +x` it, then run it. |
 
-All builds are for 64-bit Intel/AMD machines.
+The Windows and Linux builds are for 64-bit Intel/AMD machines. The Mac build runs on Apple's own
+chips and on Intel.
 
 **Updates:** the installed Windows version and the AppImage update themselves when you press
-**Update** in the app. The portable, `.deb` and Arch versions tell you about a new release and link
+**Update** in the app. The Mac, portable, `.deb` and Arch versions tell you about a new release and link
 to it.
 
 > [!IMPORTANT]
@@ -138,15 +141,16 @@ Two other ways in: `modernmusic://open?url=<link>`, and a link on the command li
 
 Press the people icon in the title bar. One person opens a room and sends the invite link; the
 others paste it into the search box (or open it and press the button). Everyone plays the songs
-from their own YouTube Music, kept in step with the host. Guests can add songs, and pause, skip and
-seek unless the host turns that off.
+from their own YouTube Music, kept in step with the host.
 
-Friends in different places need something they can all reach, so a room opens in one of two ways:
+Guests can put songs anywhere in the queue, and move or remove the ones they added. Unless the host
+turns it off, they also share the controls: pause, skip, seek, shuffle, and moving or removing any
+song. The queue shows who added what.
 
-- **A relay on the internet.** One of you runs the small program in [`relay`](relay) on a server.
-  Nobody else has to set anything up. It only passes encrypted messages along: it can't read what
-  you play or what you're called.
-- **This computer**, for people on the same network or a shared VPN such as Tailscale.
+Rooms go through `listen.irc.so`, a small relay that passes encrypted messages along. It can't read
+what you play or what you're called, but it does see the IP addresses of the people in a room. You
+can also open a room **on your own computer**, for people on the same network, or run
+[the relay](relay) yourself.
 
 ## Discord, Last.fm and ListenBrainz
 
@@ -203,6 +207,17 @@ If you keep YouTube Music in a container tab, have that container open when pair
 
 </details>
 
+## Mac notes
+
+- **The first start:** the app isn't signed with a paid Apple certificate, so macOS refuses to open
+  it at first. Try to open it once, then go to **System Settings → Privacy & Security**, scroll down
+  and press **Open Anyway**. Or run `xattr -cr "/Applications/Modern Music.app"` in Terminal.
+- **The red button** puts the window away and the music plays on. Click the Dock icon to bring it
+  back; Cmd+Q quits.
+- **Shortcuts** use Cmd where the other systems use Ctrl. Press `?` for the list.
+- **Visualizer:** it can't hear the app's audio on a Mac yet, so it moves by itself.
+- After an update macOS may ask again for access to the keychain, where your sign-ins are kept.
+
 ## Linux notes
 
 - **Ubuntu 24.04 and newer:** prefer the `.deb`. Ubuntu blocks the sandbox that browser-based
@@ -226,6 +241,7 @@ npm ci
 npm run dev          # run from source
 npm run dist         # Windows installer and portable build
 npm run dist:linux   # AppImage, .deb and .pacman (on Linux)
+npm run dist:mac     # .dmg (on a Mac, or by running the "Mac app" workflow on GitHub)
 ```
 
 From Windows, the Linux packages can be built in a container with Docker Desktop running:

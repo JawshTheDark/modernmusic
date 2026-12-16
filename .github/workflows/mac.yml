@@ -1,0 +1,37 @@
+# Builds the Mac app, which can only be done on a Mac, starts it once to see that it works, and
+# leaves the .dmg (and pictures of it running) as this run's artifacts. Started by hand:
+#   gh workflow run mac.yml
+name: Mac app
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run dist:mac
+      - name: Check the package
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/mm dist/*-mac.dmg
+          cp -R "/tmp/mm/Modern Music.app" /tmp/
+          hdiutil detach /tmp/mm
+          codesign --verify --deep --strict "/tmp/Modern Music.app"
+          lipo -archs "/tmp/Modern Music.app/Contents/MacOS/Modern Music"
+          plutil -extract CFBundleURLTypes json -o - "/tmp/Modern Music.app/Contents/Info.plist"
+      - name: Start it
+        run: node build/smoke-mac.mjs "/tmp/Modern Music.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac
+          path: |
+            dist/*-mac.dmg
+            smoke/
+          if-no-files-found: warn

@@ -37,7 +37,7 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 export function chromeUserAgent(): string {
   const major = process.versions.chrome.split('.')[0]
   // Say what Chrome itself says on this system, so the page sees a consistent browser.
-  const system = process.platform === 'linux' ? 'X11; Linux x86_64' : 'Windows NT 10.0; Win64; x64'
+  const system = process.platform === 'linux' ? 'X11; Linux x86_64' : process.platform === 'darwin' ? 'Macintosh; Intel Mac OS X 10_15_7' : 'Windows NT 10.0; Win64; x64'
   return `Mozilla/5.0 (${system}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`
 }
 

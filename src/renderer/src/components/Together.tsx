@@ -29,8 +29,7 @@ function Room(): ReactNode {
       </div>
       {host && local && (
         <p className="setting-note">
-          This room is on your computer. It works for people on the same network, or on a shared VPN such as Tailscale if they swap the address for yours there. Windows may ask to let Modern Music through the firewall. For friends
-          elsewhere, use a relay.
+          This room is on your computer. It works for people on the same network, or on a shared VPN such as Tailscale if they swap the address for yours there. Your computer may ask to let Modern Music through its firewall.
         </p>
       )}
       <h3 className="setting-group">In the room</h3>
@@ -46,13 +45,13 @@ function Room(): ReactNode {
       {host ? (
         <div className="setting">
           <div className="setting-text">
-            <div className="setting-title">Guests can pause, skip and seek</div>
-            <div className="setting-note">They can always add songs to the queue.</div>
+            <div className="setting-title">Guests share the controls</div>
+            <div className="setting-note">Pause, skip, seek, shuffle, and move or remove any song. Without this they can still add songs, and move or remove their own.</div>
           </div>
-          <Switch label="Guests can pause, skip and seek" on={allow} set={allowControl} />
+          <Switch label="Guests share the controls" on={allow} set={allowControl} />
         </div>
       ) : (
-        <p className="setting-note">You hear what the host plays. {control ? 'You can add songs, pause, skip and seek for everyone.' : 'You can add songs to the queue.'} Your own queue comes back when you leave.</p>
+        <p className="setting-note">You hear what the host plays. {control ? 'You share the controls: what you pause, skip, move or remove changes for everyone.' : 'You can add songs anywhere in the queue, and move or remove the ones you added.'} Your own queue comes back when you leave.</p>
       )}
     </>
   )
@@ -63,8 +62,8 @@ function Lobby(props: { invite?: string }): ReactNode {
   const saved = usePrefs()
   const busy = useTogether((s) => s.busy)
   const [name, setName] = useState(saved.togetherName || account?.split(' ')[0] || '')
-  const [where, setWhere] = useState<'relay' | 'local'>(saved.relay ? 'relay' : 'local')
-  const [relay, setRelay] = useState(saved.relay)
+  const [where, setWhere] = useState<'usual' | 'relay' | 'local'>(/^(https:\/\/)?(listen\.irc\.so\/?)?$/.test(saved.relay) ? 'usual' : saved.relay === 'local' ? 'local' : 'relay')
+  const [relay, setRelay] = useState(saved.relay === 'local' ? '' : saved.relay)
   const [invite, setInvite] = useState(props.invite ?? '')
   const valid = isInvite(invite)
   return (
@@ -85,21 +84,25 @@ function Lobby(props: { invite?: string }): ReactNode {
       <h3 className="setting-group">Or host</h3>
       <div className="together-where">
         <label>
-          <input type="radio" name="where" checked={where === 'relay'} onChange={() => setWhere('relay')} /> A relay on the internet, for friends anywhere
+          <input type="radio" name="where" checked={where === 'usual'} onChange={() => setWhere('usual')} /> Online, for friends anywhere
+        </label>
+        <label>
+          <input type="radio" name="where" checked={where === 'local'} onChange={() => setWhere('local')} /> On this computer, for people on the same network
+        </label>
+        <label>
+          <input type="radio" name="where" checked={where === 'relay'} onChange={() => setWhere('relay')} /> Online, on a relay of your own
         </label>
         {where === 'relay' && (
           <>
             <input className="input" value={relay} placeholder="https://music.example.com" aria-label="Relay address" onChange={(e) => setRelay(e.target.value)} />
             <p className="setting-note">
-              A small free program that one of you runs on a server. It is in the <code>relay</code> folder of the project, with instructions. It can’t see what you play.
+              A small program you run on a server. It is in the <code>relay</code> folder of the project, with instructions.
             </p>
           </>
         )}
-        <label>
-          <input type="radio" name="where" checked={where === 'local'} onChange={() => setWhere('local')} /> This computer, for people on the same network
-        </label>
+        {where === 'usual' && <p className="setting-note">Rooms go through listen.irc.so. It sees the IP addresses of the people in a room, but what you play and your names are encrypted.</p>}
       </div>
-      <button className="btn" disabled={busy || (where === 'relay' && !relay.trim())} onClick={() => void openRoom(name, where === 'relay' ? relay : '')}>
+      <button className="btn" disabled={busy || (where === 'relay' && !relay.trim())} onClick={() => void openRoom(name, where === 'usual' ? '' : where === 'local' ? 'local' : relay)}>
         <Users size={15} /> {busy ? 'One moment…' : 'Open a room'}
       </button>
     </>

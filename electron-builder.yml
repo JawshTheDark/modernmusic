@@ -56,6 +56,23 @@ linux:
   maintainer: Jawsh
   artifactName: modern-music-${version}-${arch}.${ext}
 
+# Built on a Mac (.github/workflows/mac.yml). The app isn't signed with an Apple certificate, only
+# marked as whole ("ad-hoc"), which Apple's own chips insist on; the hardened runtime is for signed
+# apps and would stop it loading its own parts.
+mac:
+  target:
+    - target: dmg
+      arch: universal
+  category: public.app-category.music
+  icon: build/icon-mac.png
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  artifactName: Modern-Music-${version}-mac.${ext}
+
+dmg:
+  title: Modern Music
+
 deb:
   packageName: modern-music
   # The first Linux build went out under the project's folder name; let this one take its

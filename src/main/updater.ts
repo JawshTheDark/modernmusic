@@ -3,7 +3,8 @@
 // match the one published with it.
 //
 // Only copies that can replace themselves offer this: the Windows installer's and the AppImage.
-// The portable program is a loose file, and .deb and Arch packages belong to the system's package
+// A Mac only lets an app replace itself when it is signed with a paid Apple certificate, which this
+// one isn't. The portable program is a loose file, and .deb and Arch packages belong to the system's package
 // manager, so those get a link to the release instead.
 
 import { app } from 'electron'

@@ -233,7 +233,8 @@ export interface Prefs {
   canStartWithSystem: boolean
   /** what friends see in a shared room */
   togetherName: string
-  /** address of the relay used to open rooms; empty for this computer */
+  /** what rooms are opened on: empty for the app's own relay, 'local' for this computer, or
+   *  the address of another relay */
   relay: string
   /** whether guests may pause, skip and seek for everyone */
   guestsControl: boolean

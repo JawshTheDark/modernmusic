@@ -1,7 +1,7 @@
 {
   "name": "modernyoutube",
   "productName": "Modern Music",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "A modern desktop player for YouTube Music Premium with better playlists",
   "author": "Jawsh",
   "homepage": "https://github.com/JawshTheDark/modernmusic",
@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "dist": "electron-vite build && electron-builder --win --publish never",
     "dist:dir": "electron-vite build && electron-builder --win --dir",
+    "dist:mac": "electron-vite build && electron-builder --mac --publish never",
     "dist:linux": "electron-vite build && electron-builder --linux --publish never"
   },
   "devDependencies": {

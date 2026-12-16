@@ -3638,3 +3638,18 @@ kbd {
     width: 64px;
   }
 }
+
+/* ---------- Mac: the window buttons are on the left, over the title bar ---------- */
+
+.platform-darwin .titlebar {
+  padding: 0 16px 0 84px;
+}
+
+.platform-darwin .brand {
+  width: calc(var(--side-w) - 96px);
+}
+
+.platform-darwin .visual-close {
+  left: 84px;
+  top: 6px;
+}
