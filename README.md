@@ -85,9 +85,9 @@ Get the file for your system from the [latest release](https://github.com/JawshT
 The Windows and Linux builds are for 64-bit Intel/AMD machines. The Mac build runs on Apple's own
 chips and on Intel.
 
-**Updates:** the installed Windows version and the AppImage update themselves when you press
-**Update** in the app. The Mac, portable, `.deb` and Arch versions tell you about a new release and link
-to it.
+**Updates:** press **Update** in the app when it says there is a new version. It downloads and
+installs it, and the `.deb` and Arch packages ask for your password to do so. The Mac and portable
+versions link to the release instead.
 
 > [!IMPORTANT]
 > The Windows builds are unsigned, so SmartScreen shows "Windows protected your PC" the first

@@ -87,12 +87,9 @@ export class PlayerHost {
       const url = (event as { url?: string }).url ?? legacyUrl
       if (!isTrusted(url)) event.preventDefault()
     })
-    wc.on('did-start-navigation', (event, _url, legacyInPlace, legacyMainFrame) => {
-      const details = event as { isSameDocument?: boolean; isMainFrame?: boolean }
-      const mainFrame = details.isMainFrame ?? legacyMainFrame
-      const sameDocument = details.isSameDocument ?? legacyInPlace
-      if (mainFrame && !sameDocument) this.setReady(false)
-    })
+    // The page is gone once another has taken its place, and not before: one it only set out
+    // for may never come (the server can answer with nothing), and the old one plays on.
+    wc.on('did-navigate', () => this.setReady(false))
     wc.on('dom-ready', () => void this.onDomReady())
     wc.on('render-process-gone', () => {
       this.setReady(false)

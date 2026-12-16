@@ -17,10 +17,11 @@ async function install(found: UpdateInfo): Promise<void> {
   const stop = window.api.onEvent((e) => e.type === 'update' && !e.progress.ready && say(e.progress.percent))
   try {
     await window.api.downloadUpdate()
-    toast(`Modern Music ${found.latest} is ready. It is put in place when you close the app, or now.`, {
+    const later = await window.api.updatesOnQuit()
+    toast(`Modern Music ${found.latest} is ready. ${later ? 'It is put in place when you close the app, or now.' : 'Installing it asks for your password.'}`, {
       sticky: true,
       id: 'update',
-      action: { label: 'Restart now', run: () => void window.api.installUpdate() }
+      action: { label: later ? 'Restart now' : 'Install and restart', run: () => void window.api.installUpdate() }
     })
   } catch (err) {
     toast('The update did not download: ' + errText(err), { sticky: true, id: 'update', kind: 'error', action: { label: 'Open its page', run: () => void window.api.openExternal(found.url) } })

@@ -148,6 +148,11 @@ export class Decks {
     await to.fade(0)
     if (ready) await to.play()
     else await to.load(videoId, 0, true, meta)
+    // Until the new song sounds, the old one plays on. Don't leave it at that for long.
+    const blend = this.blend
+    setTimeout(() => {
+      if (blend && this.blend === blend && !blend.timer) void to.load(videoId, 0, true, meta).catch(() => undefined)
+    }, 4000)
   }
 
   /** The live player reports that its song (not an advert) is sounding. */

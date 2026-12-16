@@ -78,6 +78,9 @@ const get = usePlayer.getState
 let orderCounter = 0
 let countedFor: string | null = null
 let errorStreak = 0
+/** when the player last said anything about the current song */
+let heardAt = 0
+let rescues = { uid: '', count: 0 }
 let extending = false
 let sleepHandle: ReturnType<typeof setTimeout> | null = null
 // queue entries the next song has already been cued for / blended out of
@@ -300,6 +303,7 @@ function start(index: number, options: { autoplay?: boolean; at?: number } = {})
   countedFor = null
   crossedFor = null
   cuedFor = null
+  heardAt = Date.now()
   set({ index, status: autoplay ? 'loading' : 'paused', time: at, duration: item.track.duration ?? 0, loaded: 0, ad: false })
   remember([item.track])
   engine('load', item.track.videoId, at, autoplay, metaOf(item.track))
@@ -310,6 +314,7 @@ function crossTo(index: number, seconds: number): void {
   const item = get().queue[index]
   if (!item) return
   countedFor = null
+  heardAt = Date.now()
   set({ index, status: 'loading', time: 0, duration: item.track.duration ?? 0, loaded: 0, ad: false })
   remember([item.track])
   engine('cross', item.track.videoId, metaOf(item.track), seconds)
@@ -799,6 +804,7 @@ export function handlePlayerEvent(event: AppEvent): void {
     }
     case 'state': {
       if (!item || event.videoId !== item.track.videoId) return
+      heardAt = Date.now()
       if (event.state === 1) {
         errorStreak = 0
         set({ status: 'playing', duration: event.duration || s.duration })
@@ -808,7 +814,10 @@ export function handlePlayerEvent(event: AppEvent): void {
     }
     case 'tick': {
       if (!item || event.videoId !== item.track.videoId) return
+      heardAt = Date.now()
       const patch: Partial<PlayerState> = { time: event.time, loaded: event.loaded, ad: event.ad }
+      // it is moving, so it is playing, whether or not the word that it began came through
+      if (event.state === 1 && (s.status === 'loading' || s.status === 'buffering')) patch.status = 'playing'
       if (event.duration > 0) patch.duration = event.duration
       set(patch)
       tickedAt = Date.now()
@@ -861,6 +870,19 @@ export function handlePlayerEvent(event: AppEvent): void {
       useUI.setState({ webVisible: event.visible })
       return
   }
+}
+
+/** If a song has been about to start for a long while and the player says nothing of it, asks
+ *  for it again. The player page retries by itself first, so this is the last resort. */
+function rescue(): void {
+  const s = get()
+  const item = currentItem(s)
+  if (!item || !s.engineReady || (s.status !== 'loading' && s.status !== 'buffering')) return
+  if (Date.now() - heardAt < 20000) return
+  if (rescues.uid !== item.uid) rescues = { uid: item.uid, count: 0 }
+  if (rescues.count >= 3) return
+  rescues.count++
+  start(s.index, { at: s.time })
 }
 
 // ---------- remembering the session ----------
@@ -940,6 +962,7 @@ export async function hydratePlayer(): Promise<void> {
       saveSoon()
   })
   useUI.subscribe((now, before) => now.queueOpen !== before.queueOpen && saveSoon())
+  setInterval(rescue, 3000)
   // Playback position changes four times a second; saving it every few seconds is plenty.
   setInterval(() => get().status === 'playing' && save(), 5000)
 }

@@ -423,6 +423,8 @@ export interface Bridge {
   downloadUpdate(): Promise<void>
   /** restarts into the version that was downloaded */
   installUpdate(): Promise<void>
+  /** whether closing the app also puts a downloaded update in place */
+  updatesOnQuit(): Promise<boolean>
   prefs(): Promise<Prefs>
   setPrefs(patch: Partial<Prefs>): Promise<Prefs>
   discordState(): Promise<{ state: DiscordState; needsOwnId: boolean }>

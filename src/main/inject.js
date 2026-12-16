@@ -41,6 +41,62 @@
   let retries = 0
   let rate = 1
 
+  // ---- is it our song that is playing? ----
+  // Usually the player says it is playing the id it was asked for. It can say another: YouTube
+  // may answer with a different upload of the same song, or the page may put on something of
+  // its own. The first is accepted and reported under the id the app knows; the second is undone.
+  let alias = null // the other id accepted as our song
+  let before = null // what was on when ours was asked for, which may linger a moment
+  let seen = false // ours has been on
+  let askedAt = 0
+  let strayAt = 0
+  let strayFixes = 0
+  let goodTime = 0
+
+  const plainText = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+  const sameSong = (p) => {
+    const want = plainText(meta && meta.title)
+    let got = ''
+    try {
+      got = plainText(p.getVideoData().title)
+    } catch (e) {
+      /* no title to go by */
+    }
+    return !want || !got || want.includes(got) || got.includes(want)
+  }
+  /** The id to report: the app's own, when what is on is our song. */
+  const reportId = (p) => {
+    const id = videoIdOf(p)
+    return id && id === alias ? current : id
+  }
+  function checkSong(p, state, time, ad) {
+    const id = videoIdOf(p)
+    if (!current || !id || ad) return
+    if (id === current || id === alias) {
+      seen = true
+      strayAt = 0
+      goodTime = time
+      return
+    }
+    if (!wantPlay) {
+      if (state === 1 && Date.now() - askedAt > 2000) p.pauseVideo() // the page started something by itself
+      return
+    }
+    if (id === before && Date.now() - askedAt < 4000) return
+    if (!strayAt) strayAt = Date.now()
+    if (Date.now() - strayAt < 700) return
+    strayAt = 0
+    if ((!seen && id !== before && sameSong(p)) || strayFixes >= 2) {
+      alias = id
+      onState(state)
+      return
+    }
+    strayFixes++
+    before = id
+    askedAt = Date.now()
+    p.loadVideoById(current, seen && goodTime > 2 ? goodTime : 0)
+  }
+
   // ---- volume levelling ----
   // YouTube tells the player how loud each song is. It already turns down songs louder than
   // its own target; with levelling on, this turns every song down to one quieter level
@@ -168,7 +224,7 @@
   function onState(state) {
     const p = getPlayer()
     if (!p) return
-    const videoId = videoIdOf(p)
+    const videoId = reportId(p)
     emit('state', { state, videoId, time: p.getCurrentTime() || 0, duration: p.getDuration() || 0 })
     if (state === 1) {
       retries = 0
@@ -207,6 +263,7 @@
     const state = p.getPlayerState()
     const time = p.getCurrentTime() || 0
     const ad = isAd(p)
+    checkSong(p, state, time, ad)
     if (current && (state === 1 || state === 3 || time !== lastTime || ad !== lastAd)) {
       emit('tick', {
         state,
@@ -214,7 +271,7 @@
         duration: p.getDuration() || 0,
         loaded: p.getVideoLoadedFraction() || 0,
         ad,
-        videoId: videoIdOf(p)
+        videoId: reportId(p)
       })
     }
     // Nudge playback that loaded but never started on its own. After a reload (e.g. right
@@ -257,6 +314,14 @@
     load(videoId, start, autoplay, nowPlaying) {
       const p = getPlayer()
       if (!p) return false
+      before = videoIdOf(p)
+      if (before === videoId) before = null
+      alias = null
+      seen = false
+      strayAt = 0
+      strayFixes = 0
+      goodTime = 0
+      askedAt = Date.now()
       current = videoId
       loadSeq++
       meta = nowPlaying || null

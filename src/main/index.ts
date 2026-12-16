@@ -17,7 +17,7 @@ import { MiniPlayer, onMoved, SongNotifier, TaskbarButtons, usableBox } from './
 import { DISCORD_APP_ID, DiscordStatus } from './discord'
 import { Scrobbler } from './scrobble'
 import { skipParts } from './sponsor'
-import { canInstallUpdates, downloadUpdate, installUpdate } from './updater'
+import { canInstallUpdates, downloadUpdate, installUpdate, updatesOnQuit } from './updater'
 import { readInvite, Together } from './together'
 import type { AppEvent, AppInfo, LinkCookie, LinkInfo, Lyrics, MiniAction, NowPlaying, NowPlayingMeta, SharedLinkInfo, SpotifyApi, TakeoutImport, UpdateInfo, YtApi } from '../shared/types'
 
@@ -680,7 +680,8 @@ function registerIpc(): void {
   ipcMain.handle('update', (event, command: string) => {
     fromApp(event)
     if (command === 'download') return downloadUpdate((progress) => send({ type: 'update', progress }))
-    if (command === 'install') installUpdate()
+    if (command === 'install') installUpdate((text) => send({ type: 'notice', text }))
+    if (command === 'onQuit') return updatesOnQuit()
   })
   ipcMain.handle('together', (event, command: string, arg: unknown) => {
     fromApp(event)

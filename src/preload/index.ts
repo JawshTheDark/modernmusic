@@ -21,6 +21,7 @@ const bridge: Bridge = {
   checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
   downloadUpdate: () => ipcRenderer.invoke('update', 'download'),
   installUpdate: () => ipcRenderer.invoke('update', 'install'),
+  updatesOnQuit: () => ipcRenderer.invoke('update', 'onQuit'),
   prefs: () => ipcRenderer.invoke('prefs'),
   setPrefs: (patch) => ipcRenderer.invoke('prefs', patch),
   discordState: () => ipcRenderer.invoke('discord:state'),
