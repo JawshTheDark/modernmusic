@@ -30,6 +30,7 @@ import {
 import { trackMenu } from '../lib/actions'
 import { endDrag, getDrag, startDrag } from '../lib/dnd'
 import { artistNames, cx, fmtTime, scrollWithin } from '../lib/util'
+import { useVolumeWheel } from './VolumeWheel'
 import { createPlaylist, setDisliked, setLiked, useLibrary } from '../state/library'
 import {
   clearQueue,
@@ -175,9 +176,10 @@ export function PlayerBar(): ReactNode {
   const busy = status === 'loading' || status === 'buffering'
   const playing = status === 'playing' || busy
   const level = muted ? 0 : volume
+  const wheel = useVolumeWheel()
 
   return (
-    <footer className="playerbar">
+    <footer className="playerbar" onWheel={wheel.onWheel}>
       <div className="pb-left">
         {track ? (
           <>
@@ -253,6 +255,7 @@ export function PlayerBar(): ReactNode {
       </div>
 
       <div className="pb-right">
+        {wheel.note}
         <button className="icon-btn" title="Visualizer" aria-label="Visualizer" onClick={openVisual}>
           <AudioLines size={18} />
         </button>
@@ -276,6 +279,7 @@ export function PlayerBar(): ReactNode {
           max={100}
           value={level}
           aria-label="Volume"
+          title="Volume — or scroll anywhere on this bar"
           style={{ '--pct': `${level}%` } as React.CSSProperties}
           onChange={(e) => setVolume(Number(e.target.value))}
         />

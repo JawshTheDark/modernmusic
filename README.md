@@ -52,6 +52,7 @@ works with friends who use Spotify or Apple Music.
 | **Likes** | Heart and thumbs-down, both sent to YouTube. |
 | **Lyrics** | Synced lyrics that follow the song, in a side panel or over the visualizer; click a line to jump to it. From [LRCLIB](https://lrclib.net), an open lyrics database. |
 | **Crossfade and gapless** | Fade one song into the next over 3 to 12 seconds, or run them together with no pause. A second hidden player starts the next song while the current one finishes. |
+| **Volume by mouse wheel** | Scroll anywhere on the player bar, or on the visualizer. |
 | **Volume levelling** | Every song at the same loudness, using the loudness figure YouTube publishes for each one. |
 | **Visualizer** | Eight styles, from bars and a spectrogram to Windows Media Player style tunnels. It hears only this app's audio, never the rest of your system. |
 | **Sharing** | Copy a song.link, Spotify or YouTube Music link. Paste a link a friend sent (Spotify, Apple Music, song.link, Tidal, Deezer, SoundCloud, Bandcamp, YouTube) and the app finds the song. |

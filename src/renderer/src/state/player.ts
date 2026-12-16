@@ -386,6 +386,7 @@ export function seek(seconds: number): void {
 
 export function setVolume(volume: number): void {
   const v = Math.max(0, Math.min(100, Math.round(volume)))
+  if (v > 0 && get().muted) engine('mute', false) // or the second player would stay muted
   set({ volume: v, muted: v === 0 ? get().muted : false })
   engine('volume', v)
 }

@@ -3311,3 +3311,34 @@ textarea.input {
   background: #fff;
   transform: translateX(18px);
 }
+
+/* ---------- volume by mouse wheel ---------- */
+
+.volume-note {
+  position: absolute;
+  z-index: 4;
+  padding: 5px 11px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.pb-right {
+  position: relative;
+}
+
+.pb-right .volume-note {
+  right: 62px;
+  bottom: calc(100% + 4px);
+}
+
+.visual > .volume-note {
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 16px;
+}

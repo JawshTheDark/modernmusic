@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Activity, AudioLines, CircleDashed, LayoutGrid, Pause, Play, SkipBack, SkipForward, Sparkles, Sun, Tornado, Waves, X, MicVocal } from 'lucide-react'
 import { useLyrics } from './Lyrics'
+import { useVolumeWheel } from './VolumeWheel'
 import { artistNames, cx, thumb } from '../lib/util'
 import { getSpectrum, getWaveform, startSpectrum, stopSpectrum } from '../lib/spectrum'
 import { next, prev, toggle, usePlayer } from '../state/player'
@@ -345,9 +346,11 @@ export function Visualizer(): ReactNode {
   }, [])
 
   const art = thumb(track?.thumb, 512)
+  const wheel = useVolumeWheel()
   const ringLike = style === 'ring' || style === 'fur' || style === 'tunnel' || style === 'particles'
   return (
-    <div className="visual">
+    <div className="visual" onWheel={wheel.onWheel}>
+      {wheel.note}
       {art && <div className="visual-bg" style={{ backgroundImage: `url("${art}")` }} />}
       <canvas ref={canvas} className="visual-canvas" />
       <button className="visual-close icon-btn" aria-label="Close visualizer" onClick={closeVisual}>
