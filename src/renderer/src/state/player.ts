@@ -80,6 +80,8 @@ let countedFor: string | null = null
 let errorStreak = 0
 /** when the player last said anything about the current song */
 let heardAt = 0
+/** the last place a song was picked up again after an error */
+let stumble = { uid: '', at: 0 }
 let rescues = { uid: '', count: 0 }
 let extending = false
 let sleepHandle: ReturnType<typeof setTimeout> | null = null
@@ -849,6 +851,13 @@ export function handlePlayerEvent(event: AppEvent): void {
     }
     case 'error': {
       if (!item) return
+      // 5 is the player stumbling (a stream cut short, say), not YouTube saying no: pick the song
+      // up where it stopped, unless that was tried just before this very spot.
+      if (event.code === 5 && !(stumble.uid === item.uid && s.time < stumble.at + 5)) {
+        stumble = { uid: item.uid, at: s.time }
+        start(s.index, { at: s.time, autoplay: s.status !== 'paused' })
+        return
+      }
       toast(`Can’t play “${item.track.title}”: ${ERRORS[event.code] ?? 'playback error'}`, { kind: 'error' })
       if (guest) return
       errorStreak++
