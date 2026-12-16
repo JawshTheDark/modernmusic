@@ -29,8 +29,8 @@ $steps = @(
   '(command -v bsdtar > /dev/null || (apt-get update -qq && apt-get install -y -qq libarchive-tools > /dev/null))'
   'npm ci --no-audit --no-fund'
   'npm run build'
-  'npx electron-builder --linux'
-  'cp dist/*.AppImage dist/*.deb dist/*.pacman /out/'
+  'npx electron-builder --linux --publish never'
+  'cp dist/*.AppImage dist/*.deb dist/*.pacman dist/latest-linux.yml /out/'
 ) -join ' && '
 
 docker run --rm `

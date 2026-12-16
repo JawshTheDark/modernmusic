@@ -187,6 +187,94 @@ export type AppEvent =
   | { type: 'linked' }
   /** a link arrived from outside the app; collect it with `takeLink` */
   | { type: 'open-link' }
+  /** something pressed in the mini player, for the main window to carry out */
+  | { type: 'do'; action: MiniAction; value?: number }
+  /** what is playing, for the mini player to show */
+  | { type: 'now'; now: NowPlaying | null }
+  | { type: 'mini'; open: boolean }
+  | { type: 'discord'; state: DiscordState }
+  | { type: 'update'; progress: UpdateProgress }
+  | { type: 'together'; event: TogetherEvent }
+  /** something the main process needs to tell the user */
+  | { type: 'notice'; text: string }
+
+/** What is playing right now, as the interface tells the main process (for the mini player,
+ *  Discord, notifications, scrobbling and the taskbar buttons). */
+export interface NowPlaying {
+  videoId: string
+  title: string
+  /** everyone credited, joined */
+  artist: string
+  artists: string[]
+  album?: string
+  thumb?: string
+  /** seconds */
+  duration: number
+  time: number
+  status: 'playing' | 'paused' | 'loading'
+  rate: number
+  ad: boolean
+  liked: boolean
+  volume: number
+  muted: boolean
+}
+
+export type MiniAction = 'toggle' | 'next' | 'prev' | 'seek' | 'volume' | 'mute' | 'like'
+
+/** Settings the main process acts on. */
+export interface Prefs {
+  discord: boolean
+  /** the user's own Discord application, when the app ships without one */
+  discordAppId: string
+  notify: boolean
+  skipNonMusic: boolean
+  startWithSystem: boolean
+  /** false in a development run, which must not register itself */
+  canStartWithSystem: boolean
+  /** what friends see in a shared room */
+  togetherName: string
+  /** address of the relay used to open rooms; empty for this computer */
+  relay: string
+  /** whether guests may pause, skip and seek for everyone */
+  guestsControl: boolean
+}
+
+export type DiscordState = 'off' | 'needs-id' | 'bad-id' | 'no-discord' | 'connected'
+
+/** Who is connected to each service (null when nobody is), and how many listens are unsent. */
+export interface ScrobbleStatus {
+  lastfm: string | null
+  listenbrainz: string | null
+  waiting: number
+}
+
+/** A stretch of a video that isn't music, in seconds. */
+export interface SkipPart {
+  from: number
+  to: number
+}
+
+export interface UpdateProgress {
+  percent: number
+  /** downloaded and checked: it only needs a restart */
+  ready: boolean
+}
+
+export interface TogetherRoom {
+  invite: string
+  /** this copy's id in the room */
+  me: string
+  /** the room is on this computer, so only people on the same network can reach it */
+  local: boolean
+}
+
+export type TogetherEvent =
+  | { kind: 'message'; who: string; message: unknown }
+  | { kind: 'left'; who: string }
+  /** the connection dropped and is being retried / came back / was given up on */
+  | { kind: 'away' }
+  | { kind: 'back' }
+  | { kind: 'lost' }
 
 /** Lyrics for one song. `synced` is in LRC form ("[01:23.45] line"); either may be missing. */
 export interface Lyrics {
@@ -210,6 +298,8 @@ export interface UpdateInfo {
   newer: boolean
   /** the release's page, where the installers are */
   url: string
+  /** this copy can download and install it by itself */
+  canInstall: boolean
 }
 
 export interface AppInfo {
@@ -328,6 +418,25 @@ export interface Bridge {
   takeout(): Promise<TakeoutImport | null>
   /** asks GitHub for the latest release and compares it with this copy */
   checkUpdate(): Promise<UpdateInfo>
+  /** downloads the newest version (progress arrives as `update` events) */
+  downloadUpdate(): Promise<void>
+  /** restarts into the version that was downloaded */
+  installUpdate(): Promise<void>
+  prefs(): Promise<Prefs>
+  setPrefs(patch: Partial<Prefs>): Promise<Prefs>
+  discordState(): Promise<{ state: DiscordState; needsOwnId: boolean }>
+  scrobble(command: 'status' | 'lastfmStart' | 'lastfmFinish' | 'listenbrainz' | 'disconnect', ...args: string[]): Promise<ScrobbleStatus>
+  /** the stretches of this video that aren't music, from SponsorBlock */
+  skipParts(videoId: string): Promise<SkipPart[]>
+  nowPlaying(now: NowPlaying | null): void
+  mini(command: 'open' | 'close' | 'expand' | 'ready'): Promise<void>
+  miniDo(action: MiniAction, value?: number): void
+  together: {
+    host(relay: string): Promise<TogetherRoom>
+    join(invite: string): Promise<TogetherRoom>
+    leave(): Promise<void>
+    send(message: unknown): Promise<void>
+  }
   openExternal(url: string): Promise<void>
   /** the link waiting to be opened (from the browser extension, a modernmusic:// link or the
    *  command line), if any; it is handed over once */

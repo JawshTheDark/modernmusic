@@ -2,7 +2,7 @@
 // actions, or fall through to a YouTube search — all from the keyboard.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, AudioLines, BarChart3, Download, FolderPlus, History, Home, Library, Link2, ListMusic, Play, Plus, Repeat, Search, Shuffle, SkipBack, SkipForward, Sparkles, Upload, Settings } from 'lucide-react'
+import { ArrowLeftRight, AudioLines, BarChart3, Download, FolderPlus, History, Home, Library, Link2, ListMusic, Play, Plus, Repeat, Search, Shuffle, SkipBack, SkipForward, Sparkles, Upload, Settings, Keyboard, PictureInPicture2, Undo2, Users } from 'lucide-react'
 import { newPlaylistFrom } from '../lib/actions'
 import { exportBackup, importBackup } from '../lib/backup'
 import { isMusicLink, openSharedLink } from '../lib/share'
@@ -11,10 +11,12 @@ import { openSpotify, openTransfer } from './Spotify'
 import { cx, scrollWithin } from '../lib/util'
 import { LIKED, useLibrary } from '../state/library'
 import { addFolder, useMeta } from '../state/meta'
-import { cycleRepeat, next, prev, toggle, toggleShuffle } from '../state/player'
+import { cycleRepeat, next, prev, restoreQueue, toggle, toggleShuffle } from '../state/player'
 import { closePalette, navigate, openVisual, toggleQueue, useUI, type Route } from '../state/ui'
 import { checkForUpdate } from '../lib/update'
 import { openSettings } from './Settings'
+import { openShortcuts } from './Shortcuts'
+import { openTogether } from './Together'
 import { openSmartEditor } from '../views/Local'
 import { askText } from './Dialogs'
 
@@ -58,6 +60,9 @@ export function CommandPalette(): ReactNode {
       { id: 'repeat', title: 'Cycle repeat', icon: <Repeat size={16} />, run: act(cycleRepeat) },
       { id: 'queue', title: 'Toggle the queue', icon: <ListMusic size={16} />, run: act(toggleQueue) },
       { id: 'visual', title: 'Open visualizer', icon: <AudioLines size={16} />, run: act(openVisual) },
+      { id: 'mini', title: 'Mini player', icon: <PictureInPicture2 size={16} />, run: act(() => void window.api.mini('open')) },
+      { id: 'together', title: 'Listen together…', icon: <Users size={16} />, run: act(() => openTogether()) },
+      { id: 'lastqueue', title: 'Bring back the last queue', icon: <Undo2 size={16} />, run: act(() => restoreQueue()) },
       { id: 'newpl', title: 'New playlist…', icon: <Plus size={16} />, run: act(() => void newPlaylistFrom([])) },
       { id: 'newsmart', title: 'New smart playlist…', icon: <Sparkles size={16} />, run: act(() => openSmartEditor()) },
       { id: 'compare', title: 'Compare playlists…', icon: <ArrowLeftRight size={16} />, run: act(() => openCompare()) },
@@ -85,6 +90,7 @@ export function CommandPalette(): ReactNode {
       { id: 'backup', title: 'Back up to a file…', icon: <Download size={16} />, run: act(() => void exportBackup()) },
       { id: 'restore', title: 'Restore from a file…', icon: <Upload size={16} />, run: act(() => void importBackup()) },
       { id: 'settings', title: 'Settings…', icon: <Settings size={16} />, run: act(() => openSettings()) },
+      { id: 'keys', title: 'Keyboard shortcuts', hint: '?', icon: <Keyboard size={16} />, run: act(() => openShortcuts()) },
       { id: 'update', title: 'Check for updates', icon: <Download size={16} />, run: act(() => void checkForUpdate()) }
     ]
     const dyn: Command[] = playlists

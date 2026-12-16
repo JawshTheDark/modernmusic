@@ -262,7 +262,7 @@ export function Toasts(): ReactNode {
     <div className="toasts">
       {toasts.map((t) => (
         <div key={t.id} className={cx('toast', t.kind)}>
-          {t.sticky && <LoaderCircle size={15} className="spin" />}
+          {t.sticky && !t.action && <LoaderCircle size={15} className="spin" />}
           <span>{t.text}</span>
           {t.action && (
             <button
@@ -275,7 +275,7 @@ export function Toasts(): ReactNode {
               {t.action.label}
             </button>
           )}
-          {!t.sticky && (
+          {(!t.sticky || t.action) && (
             <button className="toast-close" onClick={() => dismissToast(t.id)} aria-label="Dismiss">
               <X size={14} />
             </button>

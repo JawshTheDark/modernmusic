@@ -15,6 +15,7 @@ import {
   LoaderCircle,
   Moon,
   Pause,
+  PictureInPicture2,
   Play,
   Repeat,
   Repeat1,
@@ -22,6 +23,7 @@ import {
   SkipBack,
   SkipForward,
   Trash2,
+  Undo2,
   Volume1,
   Volume2,
   VolumeX,
@@ -42,6 +44,7 @@ import {
   next,
   prev,
   removeFromQueue,
+  restoreQueue,
   seek,
   setRate,
   setSleep,
@@ -54,7 +57,9 @@ import {
 } from '../state/player'
 import { navigate, openMenu, openMenuAt, openVisual, toast, toggleQueue, useUI, type MenuItem } from '../state/ui'
 import { droppedLinks, openSharedLink } from '../lib/share'
+import { useTogether } from '../state/together'
 import { LyricsPanel } from './Lyrics'
+import { openTogether } from './Together'
 import { Art } from './Basics'
 import { askText } from './Dialogs'
 
@@ -65,7 +70,9 @@ function SeekBar(): ReactNode {
   const ad = usePlayer((s) => s.ad)
   const has = usePlayer((s) => s.index >= 0)
   const [drag, setDrag] = useState<number | null>(null)
+  const [hover, setHover] = useState<number | null>(null)
   const bar = useRef<HTMLDivElement>(null)
+  const wheel = useRef<{ to: number; timer?: ReturnType<typeof setTimeout> } | null>(null)
 
   const at = (clientX: number): number => {
     const rect = bar.current?.getBoundingClientRect()
@@ -76,12 +83,31 @@ function SeekBar(): ReactNode {
   const pct = duration > 0 ? Math.min(100, (shown / duration) * 100) : 0
   const enabled = has && duration > 0 && !ad
 
+  // Over the bar the wheel moves through the song, 5 seconds a notch, rather than the volume.
+  // The player is only told once the wheel rests.
+  const onWheel = (e: React.WheelEvent): void => {
+    e.stopPropagation()
+    if (!enabled || e.deltaY === 0 || e.ctrlKey || (drag !== null && !wheel.current)) return
+    const w = (wheel.current ??= { to: time })
+    w.to = Math.max(0, Math.min(duration - 1, w.to - e.deltaY / 20))
+    setDrag(w.to)
+    clearTimeout(w.timer)
+    w.timer = setTimeout(() => {
+      wheel.current = null
+      seek(w.to)
+      setDrag(null)
+    }, 250)
+  }
+
   return (
     <div className={cx('seek', !enabled && 'disabled', drag !== null && 'dragging')}>
       <span className="time">{has ? fmtTime(shown) || '0:00' : ''}</span>
       <div
         ref={bar}
         className="seek-track"
+        onWheel={onWheel}
+        onMouseMove={(e) => enabled && setHover(at(e.clientX))}
+        onMouseLeave={() => setHover(null)}
         onPointerDown={(e) => {
           if (!enabled) return
           e.currentTarget.setPointerCapture(e.pointerId)
@@ -99,6 +125,11 @@ function SeekBar(): ReactNode {
           <div className="seek-loaded" style={{ width: `${Math.min(100, loaded * 100)}%` }} />
           <div className="seek-fill" style={{ width: `${pct}%` }} />
         </div>
+        {enabled && (drag ?? hover) !== null && (
+          <div className="seek-tip" style={{ left: `${(((drag ?? hover) as number) / duration) * 100}%` }}>
+            {fmtTime((drag ?? hover) as number) || '0:00'}
+          </div>
+        )}
         <div className="seek-knob" style={{ left: `${pct}%` }} />
       </div>
       <span className="time">{ad ? 'Ad' : has ? fmtTime(duration) : ''}</span>
@@ -256,6 +287,9 @@ export function PlayerBar(): ReactNode {
 
       <div className="pb-right">
         {wheel.note}
+        <button className="icon-btn" title="Mini player" aria-label="Mini player" onClick={() => void window.api.mini('open')}>
+          <PictureInPicture2 size={17} />
+        </button>
         <button className="icon-btn" title="Visualizer" aria-label="Visualizer" onClick={openVisual}>
           <AudioLines size={18} />
         </button>
@@ -300,6 +334,8 @@ export function QueuePanel(): ReactNode {
   const list = useRef<HTMLDivElement>(null)
   const currentUid = queue[index]?.uid
   const lyricsOpen = useUI((s) => s.lyricsOpen)
+  const canRestore = usePlayer((s) => s.canRestore)
+  const room = useTogether((s) => (s.role === 'none' ? null : s.away ? 'Reconnecting…' : s.role === 'guest' ? `With ${s.people[0]?.name ?? '…'}` : s.people.length < 2 ? 'Waiting for friends' : `${s.people.length} listening`))
 
   useEffect(() => {
     scrollWithin(list.current, '.q-item.current', 'nearest')
@@ -350,7 +386,13 @@ export function QueuePanel(): ReactNode {
       <div className="queue-head">
         <div>
           <h2>Queue</h2>
-          <span className="muted">{queue.length === 0 ? 'Empty' : `${upcoming} up next`}</span>
+          {room ? (
+            <button className="queue-room" title="Listening together" onClick={() => openTogether()}>
+              {room}
+            </button>
+          ) : (
+            <span className="muted">{queue.length === 0 ? 'Empty' : `${upcoming} up next`}</span>
+          )}
         </div>
         <div className="queue-actions">
           <button className="icon-btn small" title="Lyrics" aria-label="Lyrics" onClick={() => useUI.setState({ lyricsOpen: true })}>
@@ -367,6 +409,11 @@ export function QueuePanel(): ReactNode {
           >
             <ListPlus size={16} />
           </button>
+          {canRestore && (
+            <button className="icon-btn small" title="Bring back the last queue (Ctrl+Z)" aria-label="Bring back the last queue" onClick={() => restoreQueue()}>
+              <Undo2 size={16} />
+            </button>
+          )}
           <button className="icon-btn small" title="Clear everything after this song" disabled={upcoming <= 0} onClick={clearUpcoming}>
             <Trash2 size={16} />
           </button>

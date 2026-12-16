@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, Settings, Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, Upload, User, X } from 'lucide-react'
+import { ArrowLeftRight, Settings, Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, Upload, User, Users, X } from 'lucide-react'
 import type { AppEvent, LinkInfo } from '../../shared/types'
 import { ContextMenu, ScrollContext, Spinner, Toasts } from './components/Basics'
 import { CommandPalette } from './components/CommandPalette'
@@ -7,6 +7,11 @@ import { askConfirm } from './components/Dialogs'
 import { PlayerBar, QueuePanel } from './components/Player'
 import { Sidebar } from './components/Sidebar'
 import { openSettings } from './components/Settings'
+import { useShortcuts } from './components/Shortcuts'
+import { openTogether } from './components/Together'
+import { carryOut, startBackground } from './lib/background'
+import { hydratePrefs } from './state/prefs'
+import { handleTogether, isInvite, useTogether } from './state/together'
 import { openSpotify } from './components/Spotify'
 import { Visualizer } from './components/Visualizer'
 import { yt } from './lib/api'
@@ -17,8 +22,8 @@ import { checkForUpdate } from './lib/update'
 import { browseSignedOut, continueWithoutPremium, hydrateLibrary, onPageReady, refreshLibrary, showLink, signOut, useLibrary } from './state/library'
 import { hydrateMeta } from './state/meta'
 import { refreshSpotify, useSpotify } from './state/spotify'
-import { handlePlayerEvent, hydratePlayer, next, prev, setBlend, setLevel, toggle, usePlayer } from './state/player'
-import { goBack, goForward, navigate, openMenuAt, toast, togglePalette, useUI, type MenuItem, type Route } from './state/ui'
+import { handlePlayerEvent, hydratePlayer, usePlayer } from './state/player'
+import { goBack, goForward, navigate, openMenuAt, toast, useUI, type MenuItem, type Route } from './state/ui'
 import { HomeView, LibraryView, SearchView } from './views/Browse'
 import { AlbumView, ArtistView, PlaylistView } from './views/Collection'
 import { SmartView, StatsView, TagView } from './views/Local'
@@ -30,13 +35,15 @@ let booting: Promise<void> | null = null
 
 function boot(): Promise<void> {
   booting ??= (async () => {
-    await Promise.all([hydrateMeta(), hydrateLibrary(), hydratePlayer()])
+    await Promise.all([hydrateMeta(), hydrateLibrary(), hydratePlayer(), hydratePrefs()])
+    startBackground()
     void refreshSpotify()
     // A link from outside (the browser extension, a modernmusic:// link, the command line) is
     // opened once the app is past its sign-in screens; until then it waits in the main process.
     const takeLink = async (): Promise<void> => {
       if (useLibrary.getState().phase !== 'ready') return
       const link = await window.api.takeLink()
+      if (link && isInvite(link)) return openTogether(link)
       // clicked somewhere outside the app, so they want to hear it now
       if (link) void openSharedLink(link, 'play')
     }
@@ -48,6 +55,9 @@ function boot(): Promise<void> {
     })
     const onEvent = (event: AppEvent): void => {
       handlePlayerEvent(event)
+      if (event.type === 'do') return carryOut(event.action, event.value)
+      if (event.type === 'together') return handleTogether(event.event)
+      if (event.type === 'notice') return void toast(event.text, { kind: 'error' })
       if (event.type === 'open-link') {
         void takeLink()
         return
@@ -122,12 +132,13 @@ function SearchBox(): ReactNode {
     const query = q.trim()
     if (!query) return
     // A pasted link from a friend (Spotify, Apple Music, YouTube…) opens instead of searching.
-    if (isMusicLink(query)) {
+    if (isMusicLink(query) || isInvite(query)) {
       setValue('')
       setOpen(false)
       setActive(-1)
       input.current?.blur()
-      void openSharedLink(query)
+      if (isInvite(query)) openTogether(query)
+      else void openSharedLink(query)
       return
     }
     setValue(query)
@@ -193,6 +204,7 @@ function SearchBox(): ReactNode {
 function AccountButton(): ReactNode {
   const account = useLibrary((s) => s.account)
   const spotifyOn = useSpotify((s) => !!s.status?.connected)
+  const inRoom = useTogether((s) => s.role !== 'none')
   const dataItems: MenuItem[] = [
     { label: 'Spotify…', icon: <ArrowLeftRight size={15} />, hint: spotifyOn ? 'connected' : 'links, playlists', onClick: openSpotify },
     { label: 'Settings…', icon: <Settings size={15} />, onClick: openSettings }
@@ -222,6 +234,9 @@ function AccountButton(): ReactNode {
   }
   return (
     <>
+      <button className={cx('icon-btn', inRoom && 'active')} title={inRoom ? 'Listening together' : 'Listen together'} aria-label="Listen together" onClick={() => openTogether()}>
+        <Users size={17} />
+      </button>
       <button className="icon-btn" title="Settings" aria-label="Settings" onClick={openSettings}>
         <Settings size={17} />
       </button>
@@ -496,33 +511,14 @@ export function App(): ReactNode {
     if (scroller) scroller.scrollTop = 0
   }, [route, scroller])
 
+  useShortcuts(!webVisible && hydrated && phase === 'ready')
   useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      const target = e.target as HTMLElement
-      const typing = !!target.closest('input, textarea, select, [contenteditable]')
-      if (e.ctrlKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault()
-        togglePalette()
-        return
-      }
-      if (e.code === 'Space' && !typing && !target.closest('button')) {
-        e.preventDefault()
-        toggle()
-      } else if (e.ctrlKey && e.key === 'ArrowRight' && !typing) next()
-      else if (e.ctrlKey && e.key === 'ArrowLeft' && !typing) prev()
-      else if (e.altKey && e.key === 'ArrowLeft') goBack()
-      else if (e.altKey && e.key === 'ArrowRight') goForward()
-    }
     const onMouse = (e: MouseEvent): void => {
       if (e.button === 3) goBack()
       else if (e.button === 4) goForward()
     }
-    window.addEventListener('keydown', onKey)
     window.addEventListener('mouseup', onMouse)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('mouseup', onMouse)
-    }
+    return () => window.removeEventListener('mouseup', onMouse)
   }, [])
 
   if (webVisible) return <WebStrip />

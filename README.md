@@ -30,6 +30,8 @@ works with friends who use Spotify or Apple Music.
 - [Install](#install)
 - [Connect your account](#connect-your-account)
 - [Opening music links in the app](#opening-music-links-in-the-app)
+- [Listen together](#listen-together)
+- [Discord, Last.fm and ListenBrainz](#discord-lastfm-and-listenbrainz)
 - [Spotify (optional)](#spotify-optional)
 - [Firefox](#firefox)
 - [Linux notes](#linux-notes)
@@ -52,13 +54,19 @@ works with friends who use Spotify or Apple Music.
 | **Likes** | Heart and thumbs-down, both sent to YouTube. |
 | **Lyrics** | Synced lyrics that follow the song, in a side panel or over the visualizer; click a line to jump to it. From [LRCLIB](https://lrclib.net), an open lyrics database. |
 | **Crossfade and gapless** | Fade one song into the next over 3 to 12 seconds, or run them together with no pause. A second hidden player starts the next song while the current one finishes. |
-| **Volume by mouse wheel** | Scroll anywhere on the player bar, or on the visualizer. |
+| **Volume by mouse wheel** | Scroll anywhere on the player bar, or on the visualizer. Scroll on the seek bar to move through the song. |
+| **Mini player** | A small window that stays on top, with the picture, controls and the line being sung. |
+| **Listen together** | Hear the same song at the same moment as your friends, from one shared queue. [How it works](#listen-together). |
+| **Discord status** | Optional: "Listening to…" on your profile, with the song's picture and progress. |
+| **Scrobbling** | Optional: Last.fm and ListenBrainz. Listens made offline are sent later. |
+| **Skip what isn't music** | Optional: jumps over the talking and skits in music videos, as marked by volunteers at [SponsorBlock](https://sponsor.ajay.app). |
+| **Bring back the last queue** | Replaced or cleared it by accident? Ctrl+Z. |
 | **Volume levelling** | Every song at the same loudness, using the loudness figure YouTube publishes for each one. |
 | **Visualizer** | Eight styles, from bars and a spectrogram to Windows Media Player style tunnels. It hears only this app's audio, never the rest of your system. |
 | **Sharing** | Copy a song.link, Spotify or YouTube Music link. Paste a link a friend sent (Spotify, Apple Music, song.link, Tidal, Deezer, SoundCloud, Bandcamp, YouTube) and the app finds the song. |
 | **Links open in the app** | Click a YouTube Music or song.link link anywhere and it plays here instead of in a browser tab. |
 | **Spotify** | Optional: exact Spotify links, and copying playlists between Spotify and YouTube Music in either direction. |
-| **Extras** | Command palette (Ctrl+K), listening stats, playback speed, sleep timer, media keys, tray controls, backup and restore, and a check for new versions against GitHub releases. |
+| **Extras** | Command palette (Ctrl+K), keyboard shortcuts (press `?`), listening stats, playback speed, sleep timer, media keys, taskbar and tray controls, song-change notifications, starting with the computer, backup and restore, and one-click updates. |
 
 ## Install
 
@@ -66,13 +74,17 @@ Get the file for your system from the [latest release](https://github.com/JawshT
 
 | System | File | How |
 |---|---|---|
-| **Windows** | `Modern.Music-…-x64.exe` | Run the installer. |
-| **Windows, no install** | `Modern.Music-…-portable.exe` | Just run it. |
+| **Windows** | `Modern-Music-…-x64.exe` | Run the installer. |
+| **Windows, no install** | `Modern-Music-…-portable.exe` | Just run it. |
 | **Arch, EndeavourOS, CachyOS, Manjaro** | `modern-music-…-x64.pacman` | `sudo pacman -U modern-music-*.pacman` |
 | **Ubuntu, Debian, Mint, Pop!_OS** | `modern-music-…-amd64.deb` | `sudo apt install ./modern-music-*.deb` |
 | **Other Linux** | `modern-music-…-x86_64.AppImage` | `chmod +x` it, then run it. |
 
 All builds are for 64-bit Intel/AMD machines.
+
+**Updates:** the installed Windows version and the AppImage update themselves when you press
+**Update** in the app. The portable, `.deb` and Arch versions tell you about a new release and link
+to it.
 
 > [!IMPORTANT]
 > The Windows builds are unsigned, so SmartScreen shows "Windows protected your PC" the first
@@ -121,6 +133,31 @@ stays in the browser, and so does everything while the app isn't running.
 
 Two other ways in: `modernmusic://open?url=<link>`, and a link on the command line
 (`modern-music <link>` on Linux, `"Modern Music.exe" <link>` on Windows).
+
+## Listen together
+
+Press the people icon in the title bar. One person opens a room and sends the invite link; the
+others paste it into the search box (or open it and press the button). Everyone plays the songs
+from their own YouTube Music, kept in step with the host. Guests can add songs, and pause, skip and
+seek unless the host turns that off.
+
+Friends in different places need something they can all reach, so a room opens in one of two ways:
+
+- **A relay on the internet.** One of you runs the small program in [`relay`](relay) on a server.
+  Nobody else has to set anything up. It only passes encrypted messages along: it can't read what
+  you play or what you're called.
+- **This computer**, for people on the same network or a shared VPN such as Tailscale.
+
+## Discord, Last.fm and ListenBrainz
+
+All three are off until you connect them, in **Settings → Share what you play**.
+
+- **Discord** needs an application ID, which is free: create an application named "Modern Music" at
+  discord.com/developers and copy its ID. The name is what friends see after "Listening to".
+- **Last.fm** needs an API key of your own from last.fm/api/account/create.
+- **ListenBrainz** needs the token from your settings page there.
+
+Keys and tokens are kept encrypted on your computer.
 
 ## Spotify (optional)
 
@@ -208,6 +245,15 @@ The app icon is generated by `node build/make-icon.mjs`.
 
 </details>
 
+<details>
+<summary>Making a release</summary>
+
+Installed copies update from the files on the latest GitHub release, so besides the installers it
+has to carry what the build writes next to them: `latest.yml`, `latest-linux.yml` and the
+`.exe.blockmap`. Upload the files under the names the build gave them.
+
+</details>
+
 ## How it works
 
 The app hosts the real YouTube Music page in a hidden view. Playback happens in YouTube's own
@@ -220,6 +266,7 @@ credentials and never touches the audio stream.
 | `src/renderer` | The React interface. |
 | `src/preload` | The bridge between the two. |
 | `extension` | The companion browser extension. |
+| `relay` | The program that connects people listening together. |
 | `native` | The Windows helper that captures only this app's audio for the visualizer. |
 
 Built with Electron, React, TypeScript and zustand.

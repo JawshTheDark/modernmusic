@@ -89,15 +89,21 @@ export function goForward(): void {
   useUI.setState({ route: next, back: [...s.back, s.route], forward: s.forward.slice(1) })
 }
 
+const toastTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
 export function toast(text: string, options: { kind?: 'info' | 'error'; action?: Toast['action']; sticky?: boolean; id?: string } = {}): string {
   const id = options.id ?? uid()
   const entry: Toast = { id, text, kind: options.kind ?? 'info', action: options.action, sticky: options.sticky }
   useUI.setState((s) => ({ toasts: [...s.toasts.filter((t) => t.id !== id), entry].slice(-4) }))
-  if (!options.sticky) setTimeout(() => dismissToast(id), options.action ? 8000 : 4000)
+  clearTimeout(toastTimers.get(id)) // one shown again under the same id gets its full time
+  toastTimers.delete(id)
+  if (!options.sticky) toastTimers.set(id, setTimeout(() => dismissToast(id), options.action ? 8000 : 4000))
   return id
 }
 
 export function dismissToast(id: string): void {
+  clearTimeout(toastTimers.get(id))
+  toastTimers.delete(id)
   useUI.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
 }
 

@@ -12,7 +12,14 @@ import { readStore, writeStore } from './store'
 import { createSpotify } from './spotify'
 import { startLinuxViz } from './viz-linux'
 import { buildFirefoxAddon, FIREFOX_ADDON_FILE } from './firefox'
-import type { AppEvent, AppInfo, LinkCookie, LinkInfo, Lyrics, NowPlayingMeta, SharedLinkInfo, SpotifyApi, TakeoutImport, UpdateInfo, YtApi } from '../shared/types'
+import { changePrefs, prefs, publicPrefs, savePrefs, WITH_SYSTEM } from './prefs'
+import { MiniPlayer, onMoved, SongNotifier, TaskbarButtons, usableBox } from './desktop'
+import { DISCORD_APP_ID, DiscordStatus } from './discord'
+import { Scrobbler } from './scrobble'
+import { skipParts } from './sponsor'
+import { canInstallUpdates, downloadUpdate, installUpdate } from './updater'
+import { readInvite, Together } from './together'
+import type { AppEvent, AppInfo, LinkCookie, LinkInfo, Lyrics, MiniAction, NowPlaying, NowPlayingMeta, SharedLinkInfo, SpotifyApi, TakeoutImport, UpdateInfo, YtApi } from '../shared/types'
 
 // Development switches (ignored in a packaged build).
 const dev = !app.isPackaged
@@ -44,6 +51,32 @@ function send(event: AppEvent): void {
 }
 
 const LINUX = process.platform === 'linux'
+
+// ---- what the app does outside its own window ----
+
+let now: NowPlaying | null = null
+const mini = new MiniPlayer((open) => {
+  send({ type: 'mini', open })
+  // closed on its own (Alt+F4, say) while the main window was put away: don't leave nothing on screen
+  if (!open && win?.isMinimized()) win.restore()
+})
+const taskbar = new TaskbarButtons(() => win, (action) => media(action))
+const notifier = new SongNotifier(() => !!win?.isFocused() || mini.isOpen, () => showWindow())
+const discord = new DiscordStatus((state) => send({ type: 'discord', state }))
+const scrobbler = new Scrobbler((text) => send({ type: 'notice', text }))
+const together = new Together((event) => send({ type: 'together', event }))
+
+function setNow(next: NowPlaying | null): void {
+  now = next
+  mini.send({ type: 'now', now })
+  taskbar.update(now)
+  notifier.update(now)
+  discord.update(now)
+  scrobbler.update(now)
+}
+
+const STATUSES = new Set(['playing', 'paused', 'loading'])
+const MINI_ACTIONS = new Set<string>(['toggle', 'next', 'prev', 'seek', 'volume', 'mute', 'like'] satisfies MiniAction[])
 
 /** Where the companion extension's unpacked files ship. */
 function bundledExtensionDir(): string {
@@ -127,6 +160,8 @@ let takingLinks = false
  *  uses them to look up a song, album, artist or playlist. */
 function incomingLink(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw.length > 2000) return null
+  // an invite to listen together; joining is confirmed in the app, as it means connecting to someone
+  if (raw.startsWith(SCHEME + ':') && readInvite(raw)) return raw
   try {
     let u = new URL(raw)
     if (u.protocol === SCHEME + ':') u = new URL(u.searchParams.get('url') ?? '')
@@ -157,6 +192,13 @@ function setupTrayAndShortcuts(): void {
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: 'Show Modern Music', click: showWindow },
+        {
+          label: 'Mini player',
+          click: () => {
+            mini.open()
+            win?.minimize()
+          }
+        },
         { type: 'separator' },
         { label: 'Play / Pause', click: () => media('playpause') },
         { label: 'Previous', click: () => media('prev') },
@@ -277,6 +319,7 @@ function createWindow(): void {
   win = new BrowserWindow({
     width: 1360,
     height: 880,
+    ...usableBox(prefs().window),
     minWidth: 960,
     minHeight: 620,
     show: false,
@@ -292,11 +335,22 @@ function createWindow(): void {
       backgroundThrottling: false
     }
   })
-  win.once('ready-to-show', () => win?.show())
+  win.once('ready-to-show', () => {
+    // started along with the computer: be ready, but stay out of the way
+    if (process.argv.includes(WITH_SYSTEM)) win?.minimize()
+    else if (prefs().window?.maximized) win?.maximize()
+    else win?.show()
+    taskbar.update(now, true)
+  })
+  win.on('show', () => taskbar.update(now, true))
+  onMoved(win, (box, maximized) => savePrefs({ window: { ...box, maximized } }))
   win.on('closed', () => {
     takingLinks = false
     link?.stop()
     stopViz()
+    together.leave()
+    discord.drop()
+    mini.close()
     win = null
     player = null
     decks = null
@@ -322,7 +376,7 @@ function createWindow(): void {
       onOpen: async (url) => {
         const found = incomingLink(url)
         // On a sign-in screen the link could only wait unseen, so leave it with the browser.
-        if (!found || !takingLinks) return false
+        if (!found?.startsWith('https:') || !takingLinks) return false
         // YouTube Music and song.link links are always taken. A plain YouTube link is taken
         // only when it is a song — a shared song often arrives that way (Discord's preview
         // card links to youtube.com) — and anything else on YouTube is left for the browser.
@@ -346,6 +400,11 @@ function createWindow(): void {
 /** Only the app's own interface may call these handlers. */
 function fromApp(event: IpcMainInvokeEvent): void {
   if (!win || event.sender !== win.webContents) throw new Error('Unexpected caller')
+}
+
+/** The same, or the mini player. */
+function fromAppOrMini(event: IpcMainInvokeEvent): void {
+  if (!mini.isSender(event.sender)) fromApp(event)
 }
 
 function registerIpc(): void {
@@ -543,10 +602,77 @@ function registerIpc(): void {
     fromApp(event)
     return { guest: GUEST, version: app.getVersion() }
   })
+
+  ipcMain.handle('prefs', async (event, patch?: unknown) => {
+    fromApp(event)
+    if (patch === undefined) return publicPrefs()
+    const changed = await changePrefs(patch)
+    discord.configure(changed.discord, changed.discordAppId)
+    return changed
+  })
+  ipcMain.handle('discord:state', (event) => {
+    fromApp(event)
+    return { state: discord.state(), needsOwnId: DISCORD_APP_ID === '' }
+  })
+  ipcMain.handle('scrobble', (event, command: string, args: unknown[]) => {
+    fromApp(event)
+    const [a, b] = Array.isArray(args) ? args : []
+    switch (command) {
+      case 'status':
+        return scrobbler.status()
+      case 'lastfmStart':
+        return scrobbler.lastfmStart(a, b).then(() => scrobbler.status())
+      case 'lastfmFinish':
+        return scrobbler.lastfmFinish()
+      case 'listenbrainz':
+        return scrobbler.listenbrainz(a)
+      case 'disconnect':
+        return scrobbler.disconnect(a)
+      default:
+        throw new Error('Unknown scrobbling command: ' + command)
+    }
+  })
+  ipcMain.handle('skipParts', (event, videoId: unknown) => {
+    fromApp(event)
+    return skipParts(String(videoId))
+  })
+  ipcMain.handle('update', (event, command: string) => {
+    fromApp(event)
+    if (command === 'download') return downloadUpdate((progress) => send({ type: 'update', progress }))
+    if (command === 'install') installUpdate()
+  })
+  ipcMain.handle('together', (event, command: string, arg: unknown) => {
+    fromApp(event)
+    if (command === 'host') return together.host(arg)
+    if (command === 'join') return together.join(arg)
+    if (command === 'send') return together.send(arg)
+    if (command === 'leave') together.leave()
+  })
+
+  ipcMain.on('now', (event, raw: NowPlaying | null) => {
+    if (!win || event.sender !== win.webContents) return
+    setNow(raw && typeof raw === 'object' && STATUSES.has(raw.status) ? raw : null)
+  })
+  ipcMain.on('mini:do', (event, action: unknown, value: unknown) => {
+    if (!mini.isSender(event.sender) || typeof action !== 'string' || !MINI_ACTIONS.has(action)) return
+    send({ type: 'do', action: action as MiniAction, value: typeof value === 'number' && Number.isFinite(value) ? value : undefined })
+  })
+  ipcMain.handle('mini', (event, command: string) => {
+    fromAppOrMini(event)
+    if (command === 'open') {
+      mini.open()
+      win?.minimize()
+    } else if (command === 'expand') {
+      showWindow()
+      mini.close()
+    } else if (command === 'close') mini.close()
+    // the mini player asks for this once it is ready to draw
+    else if (command === 'ready') mini.send({ type: 'now', now })
+  })
   // Lyrics come from LRCLIB, an open lyrics database with no account or key. Only the song's
   // title, artist, album and length are sent.
   ipcMain.handle('lyrics', async (event, song: unknown): Promise<Lyrics | null> => {
-    fromApp(event)
+    fromAppOrMini(event)
     const s = (song && typeof song === 'object' ? song : {}) as Record<string, unknown>
     const title = typeof s.title === 'string' ? s.title.slice(0, 200) : ''
     const artist = typeof s.artist === 'string' ? s.artist.slice(0, 200) : ''
@@ -608,12 +734,12 @@ function registerIpc(): void {
     const current = app.getVersion()
     const page = 'https://github.com/' + REPO + '/releases/'
     const url = typeof body.html_url === 'string' && body.html_url.startsWith(page) ? body.html_url : page + 'latest'
-    return { current, latest, newer: newerVersion(latest, current), url }
+    return { current, latest, newer: newerVersion(latest, current), url, canInstall: canInstallUpdates() }
   })
   ipcMain.handle('app:open', (event, url: string) => {
     fromApp(event)
     const ownRelease = typeof url === 'string' && url.startsWith('https://github.com/' + REPO + '/releases/')
-    if (typeof url !== 'string' || (!ownRelease && !/^https:\/\/(music\.youtube\.com|www\.youtube\.com|open\.spotify\.com|developer\.spotify\.com)\//.test(url))) return
+    if (typeof url !== 'string' || (!ownRelease && !/^https:\/\/(music\.youtube\.com|www\.youtube\.com|open\.spotify\.com|developer\.spotify\.com|www\.last\.fm|listenbrainz\.org|discord\.com)\//.test(url))) return
     // The companion extension sends YouTube Music links back to this app. One the app opens
     // itself is meant for the browser, so it is marked for the extension to leave alone.
     const marked = url.startsWith('https://music.youtube.com/') && !url.includes('#') ? url + '#in-browser' : url
@@ -673,9 +799,13 @@ if (!app.requestSingleInstanceLock()) {
     // Ask the system to start this app for modernmusic:// links. (Not from a development
     // run, which would register the bare Electron binary.)
     if (app.isPackaged) app.setAsDefaultProtocolClient(SCHEME)
+    // Windows files notifications under this id, the one the installer's shortcut carries.
+    if (app.isPackaged) app.setAppUserModelId('com.modernmusic.app')
     registerIpc()
     createWindow()
     setupTrayAndShortcuts()
+    discord.configure(prefs().discord, prefs().discordAppId)
+    void scrobbler.load()
   })
   app.on('will-quit', () => {
     globalShortcut.unregisterAll()

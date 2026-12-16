@@ -6,8 +6,9 @@ directories:
   output: dist
   buildResources: build
 
-# The main and renderer are fully bundled by electron-vite, so the packaged app only needs
-# the build output — no node_modules.
+# The interface is fully bundled by electron-vite, so the packaged app only needs the build
+# output; the one package used as it comes (the updater, under "dependencies") is added by
+# electron-builder itself.
 files:
   - out/**/*
   - package.json
@@ -32,7 +33,8 @@ win:
     - nsis
     - portable
   icon: build/icon.ico
-  artifactName: ${productName}-${version}-${arch}.${ext}
+  # No spaces: GitHub changes them in file names, and the updater looks the file up by name.
+  artifactName: Modern-Music-${version}-${arch}.${ext}
   # The per-app audio capture helper for the visualizer (Windows only; Linux uses the sound
   # server's own per-stream recording instead).
   extraResources:
@@ -98,7 +100,14 @@ nsis:
   shortcutName: Modern Music
 
 portable:
-  artifactName: ${productName}-${version}-portable.${ext}
+  artifactName: Modern-Music-${version}-portable.${ext}
+
+# Where installed copies look for newer versions (src/main/updater.ts). The build writes the
+# latest*.yml files that go up with each release; publishing itself is done by hand.
+publish:
+  provider: github
+  owner: JawshTheDark
+  repo: modernmusic
 
 # No native modules to rebuild.
 npmRebuild: false
