@@ -11,13 +11,31 @@ android {
     applicationId = "com.modernmusic.android"
     minSdk = 26
     targetSdk = 36
-    versionCode = 1
-    versionName = "0.6.1"
+    versionCode = 2
+    versionName = "0.7.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  signingConfigs {
+    val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+    if (!ksPath.isNullOrBlank()) {
+      create("release") {
+        storeFile = file(ksPath)
+        storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD").orEmpty()
+        keyAlias = System.getenv("ANDROID_KEY_ALIAS").orEmpty()
+        keyPassword = System.getenv("ANDROID_KEY_PASSWORD").orEmpty()
+      }
+    }
   }
 
   buildTypes {
     release {
+      val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+      if (!ksPath.isNullOrBlank()) {
+        signingConfig = signingConfigs.getByName("release")
+      } else if (System.getenv("ANDROID_SIGN_WITH_DEBUG") == "true") {
+        signingConfig = signingConfigs.getByName("debug")
+      }
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
