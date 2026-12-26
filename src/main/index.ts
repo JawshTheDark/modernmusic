@@ -19,7 +19,10 @@ import { Scrobbler } from './scrobble'
 import { skipParts } from './sponsor'
 import { canInstallUpdates, downloadUpdate, installUpdate, updatesOnQuit } from './updater'
 import { readInvite, Together } from './together'
-import type { AppEvent, AppInfo, LinkCookie, LinkInfo, Lyrics, MiniAction, NowPlaying, NowPlayingMeta, SharedLinkInfo, SpotifyApi, TakeoutImport, UpdateInfo, YtApi } from '../shared/types'
+import { fetchGenre } from './genre'
+import { RemoteServer } from './remote'
+import { parseRemotePairUri, RemotePeerClient } from './remoteClient'
+import type { AppEvent, AppInfo, LinkCookie, LinkInfo, Lyrics, MiniAction, NowPlaying, NowPlayingMeta, RemoteCommand, RemoteLibrarySnapshot, RemoteMetaSnapshot, RemotePlaybackSnapshot, SharedLinkInfo, SpotifyApi, TakeoutImport, UpdateInfo, YtApi } from '../shared/types'
 
 // Development switches (ignored in a packaged build).
 const dev = !app.isPackaged
@@ -39,6 +42,8 @@ let player: PlayerHost | null = null
 let decks: Decks | null = null
 let yt: YtApi | null = null
 let link: LinkServer | null = null
+let remote: RemoteServer | null = null
+let remoteClient: RemotePeerClient | null = null
 let tray: Tray | null = null
 let vizProc: ChildProcess | null = null
 let vizStop: (() => void) | null = null
@@ -164,7 +169,7 @@ let takingLinks = false
 function incomingLink(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw.length > 2000) return null
   // an invite to listen together; joining is confirmed in the app, as it means connecting to someone
-  if (raw.startsWith(SCHEME + ':') && readInvite(raw)) return raw
+  if (raw.startsWith(SCHEME + ':') && (readInvite(raw) || parseRemotePairUri(raw))) return raw
   try {
     let u = new URL(raw)
     if (u.protocol === SCHEME + ':') u = new URL(u.searchParams.get('url') ?? '')
@@ -337,6 +342,81 @@ function stopViz(): void {
   }
 }
 
+async function lookupShareUrl(raw: string): Promise<SharedLinkInfo> {
+  let url: URL
+  try {
+    url = new URL(String(raw).trim())
+  } catch {
+    throw new Error('That is not a link')
+  }
+  if (url.protocol !== 'https:' || !shareHostOk(url.hostname)) throw new Error('Links from that site are not supported yet')
+  const res = await fetch(url, {
+    redirect: 'follow',
+    signal: AbortSignal.timeout(12000),
+    headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ModernMusic link preview)', Accept: 'text/html,application/xhtml+xml' }
+  })
+  if (!res.ok) throw new Error('That link returned an error (' + res.status + ')')
+  const final = new URL(res.url)
+  if (!shareHostOk(final.hostname)) throw new Error('That link led somewhere unexpected')
+  const html = (await res.text()).slice(0, 600000)
+  const meta = (prop: string): string | undefined => {
+    const m =
+      html.match(new RegExp('<meta[^>]*(?:property|name)=["\']' + prop + '["\'][^>]*content="([^"]*)"', 'i')) ??
+      html.match(new RegExp('<meta[^>]*content="([^"]*)"[^>]*(?:property|name)=["\']' + prop + '["\']', 'i'))
+    return m ? decodeEntities(m[1]).trim() : undefined
+  }
+  const titleTag = html.match(/<title[^>]*>([^<]*)<\/title>/i)
+  return {
+    host: final.hostname,
+    path: final.pathname + final.search,
+    title: meta('og:title') ?? meta('twitter:title') ?? (titleTag ? decodeEntities(titleTag[1]).trim() : undefined),
+    description: meta('og:description') ?? meta('twitter:description'),
+    type: meta('og:type')
+  }
+}
+
+async function fetchLyrics(song: unknown): Promise<Lyrics | null> {
+  const s = (song && typeof song === 'object' ? song : {}) as Record<string, unknown>
+  const title = typeof s.title === 'string' ? s.title.slice(0, 200) : ''
+  const artist = typeof s.artist === 'string' ? s.artist.slice(0, 200) : ''
+  if (!title) return null
+  const headers = { 'User-Agent': 'ModernMusic (https://github.com/' + REPO + ')' }
+  const pick = (row: Record<string, unknown> | null | undefined): Lyrics | null => {
+    if (!row) return null
+    const synced = typeof row.syncedLyrics === 'string' && row.syncedLyrics.trim() ? row.syncedLyrics : undefined
+    const plain = typeof row.plainLyrics === 'string' && row.plainLyrics.trim() ? row.plainLyrics : undefined
+    const instrumental = row.instrumental === true
+    return synced || plain || instrumental ? { synced, plain, instrumental } : null
+  }
+  if (artist && typeof s.duration === 'number' && s.duration > 0) {
+    const q = new URLSearchParams({ track_name: title, artist_name: artist, duration: String(Math.round(s.duration)) })
+    if (typeof s.album === 'string' && s.album) q.set('album_name', s.album.slice(0, 200))
+    const res = await fetch('https://lrclib.net/api/get?' + q.toString(), { headers, signal: AbortSignal.timeout(12000) })
+    if (res.ok) {
+      const hit = pick((await res.json()) as Record<string, unknown>)
+      if (hit) return hit
+    }
+  }
+  const q = new URLSearchParams({ track_name: title })
+  if (artist) q.set('artist_name', artist)
+  const res = await fetch('https://lrclib.net/api/search?' + q.toString(), { headers, signal: AbortSignal.timeout(12000) })
+  if (!res.ok) return null
+  const rows = (await res.json()) as Array<Record<string, unknown>>
+  if (!Array.isArray(rows) || rows.length === 0) return null
+  const want = typeof s.duration === 'number' ? s.duration : 0
+  const score = (r: Record<string, unknown>): number => (want && typeof r.duration === 'number' ? Math.abs(r.duration - want) : 5) + (typeof r.syncedLyrics === 'string' && r.syncedLyrics ? 0 : 3)
+  const plain = (v: unknown): string => String(v ?? '').toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  const same = (a: string, b: string): boolean => a !== '' && b !== '' && (a.includes(b) || b.includes(a))
+  const wantTitle = plain(title)
+  const wantArtist = plain(artist.split(/,|&| feat/i)[0])
+  const fits = rows.filter((r) => same(plain(r.trackName ?? r.name), wantTitle) && (wantArtist === '' || same(plain(r.artistName), wantArtist)))
+  if (fits.length === 0 || wantTitle.length < 2) return null
+  const best = fits.slice().sort((a, b) => score(a) - score(b))[0]
+  const far = want && typeof best.duration === 'number' && Math.abs(best.duration - want) > 4
+  const out = pick(best)
+  return out && far ? { ...out, synced: undefined, plain: out.plain ?? out.synced?.replace(/^\[[^\]]*\]\s?/gm, '') } : out
+}
+
 /** A stable 6-digit pairing code, kept across launches so a configured extension keeps working. */
 async function pairingCode(): Promise<string> {
   const saved = (await readStore('link')) as { code?: unknown } | null
@@ -388,6 +468,7 @@ function createWindow(): void {
   win.on('closed', () => {
     takingLinks = false
     link?.stop()
+    remote?.stop()
     stopViz()
     together.leave()
     discord.drop()
@@ -397,6 +478,7 @@ function createWindow(): void {
     decks = null
     yt = null
     link = null
+    remote = null
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
@@ -434,6 +516,50 @@ function createWindow(): void {
     await link.start()
   })
 
+  remote = new RemoteServer({
+    storage: {
+      read: () => readStore('remote'),
+      write: (data) => writeStore('remote', data)
+    },
+    getYt: () => yt,
+    getCookies: async () => {
+      const cookies = await host.currentCookies()
+      return cookies.map((c) => ({
+        name: c.name,
+        value: c.value,
+        domain: c.domain ?? 'youtube.com',
+        path: c.path,
+        secure: c.secure,
+        httpOnly: c.httpOnly,
+        hostOnly: c.hostOnly,
+        session: c.session,
+        expirationDate: c.expirationDate,
+        sameSite: c.sameSite
+      }))
+    },
+    lookupLyrics: (song) => fetchLyrics(song),
+    lookupShare: (raw) => lookupShareUrl(raw),
+    onInfo: (info) => send({ type: 'remote-info', info }),
+    onCommand: (deviceId, deviceName, command) => send({ type: 'remote-command', deviceId, deviceName, command }),
+    onTarget: (target, deviceName, handoff) => send({ type: 'remote-target', target, deviceName, handoff }),
+    onPhonePlayback: (deviceId, state) => send({ type: 'remote-playback', deviceId, state }),
+    onSyncPrompt: (deviceId, deviceName) => send({ type: 'remote-sync-prompt', deviceId, deviceName })
+  })
+  void remote.init()
+
+  remoteClient = new RemotePeerClient({
+    storage: {
+      read: () => readStore('peers'),
+      write: (data) => writeStore('peers', data)
+    },
+    getOwnServerId: () => remote?.info().serverId ?? null,
+    applyCookies: async (cookies) => (player ? player.applyCookies(cookies) : 0),
+    onState: (state) => send({ type: 'peer-state', state }),
+    onCommand: (deviceId, deviceName, command) => send({ type: 'remote-command', deviceId, deviceName, command }),
+    onTarget: (activeTarget, handoff) => send({ type: 'peer-target', activeTarget, handoff })
+  })
+  void remoteClient.init()
+
   if (dev && process.env['ELECTRON_RENDERER_URL']) void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
 }
@@ -451,9 +577,14 @@ function fromAppOrMini(event: IpcMainInvokeEvent): void {
 function registerIpc(): void {
   ipcMain.handle('yt', async (event, method: string, args: unknown[]) => {
     fromApp(event)
+    const cleanArgs = Array.isArray(args) ? args : []
+    const localLoggedIn = player?.state().loggedIn ?? false
+    if (remoteClient?.isConnected() && (remoteClient.isRemoteControlling() || !localLoggedIn)) {
+      return remoteClient.ytProxy(method, cleanArgs)
+    }
     if (!yt || !Object.prototype.hasOwnProperty.call(yt, method)) throw new Error('Unknown request: ' + method)
     const fn = (yt as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[method]
-    return fn.apply(yt, Array.isArray(args) ? args : [])
+    return fn.apply(yt, cleanArgs)
   })
 
   ipcMain.handle('player', async (event, command: string, args: unknown[]) => {
@@ -599,36 +730,7 @@ function registerIpc(): void {
   // YouTube Music. Only known music sites are fetched, and nothing about the user is sent.
   ipcMain.handle('share:lookup', async (event, raw: string): Promise<SharedLinkInfo> => {
     fromApp(event)
-    let url: URL
-    try {
-      url = new URL(String(raw).trim())
-    } catch {
-      throw new Error('That is not a link')
-    }
-    if (url.protocol !== 'https:' || !shareHostOk(url.hostname)) throw new Error('Links from that site are not supported yet')
-    const res = await fetch(url, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(12000),
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ModernMusic link preview)', Accept: 'text/html,application/xhtml+xml' }
-    })
-    if (!res.ok) throw new Error('That link returned an error (' + res.status + ')')
-    const final = new URL(res.url)
-    if (!shareHostOk(final.hostname)) throw new Error('That link led somewhere unexpected')
-    const html = (await res.text()).slice(0, 600000)
-    const meta = (prop: string): string | undefined => {
-      const m =
-        html.match(new RegExp('<meta[^>]*(?:property|name)=["\']' + prop + '["\'][^>]*content="([^"]*)"', 'i')) ??
-        html.match(new RegExp('<meta[^>]*content="([^"]*)"[^>]*(?:property|name)=["\']' + prop + '["\']', 'i'))
-      return m ? decodeEntities(m[1]).trim() : undefined
-    }
-    const titleTag = html.match(/<title[^>]*>([^<]*)<\/title>/i)
-    return {
-      host: final.hostname,
-      path: final.pathname + final.search,
-      title: meta('og:title') ?? meta('twitter:title') ?? (titleTag ? decodeEntities(titleTag[1]).trim() : undefined),
-      description: meta('og:description') ?? meta('twitter:description'),
-      type: meta('og:type')
-    }
+    return lookupShareUrl(raw)
   })
 
   ipcMain.handle('store:read', (event, name: string) => {
@@ -691,6 +793,84 @@ function registerIpc(): void {
     if (command === 'leave') together.leave()
   })
 
+  ipcMain.handle('remote', (event, command: string, ...args: unknown[]) => {
+    fromApp(event)
+    switch (command) {
+      case 'info':
+        if (!remote) throw new Error('Remote service unavailable')
+        return remote.info()
+      case 'setEnabled':
+        if (!remote) throw new Error('Remote service unavailable')
+        return remote.setEnabled(args[0] === true)
+      case 'newCode':
+        if (!remote) throw new Error('Remote service unavailable')
+        return remote.newCode()
+      case 'setAllowSessionSync':
+        if (!remote) throw new Error('Remote service unavailable')
+        return remote.setAllowSessionSync(args[0] === true)
+      case 'unpair':
+        if (!remote) throw new Error('Remote service unavailable')
+        return remote.unpair(String(args[0] ?? ''))
+      case 'selectTarget':
+        if (!remote) throw new Error('Remote service unavailable')
+        return remote.selectTarget(String(args[0] ?? 'desktop'), args[1] as RemotePlaybackSnapshot | undefined)
+      case 'sendCommand':
+        if (!remote) throw new Error('Remote service unavailable')
+        return remote.sendCommandToDevice(String(args[0] ?? ''), args[1] as RemoteCommand)
+      case 'respondSessionSync':
+        if (!remote) throw new Error('Remote service unavailable')
+        return remote.respondSessionSync(String(args[0] ?? ''), args[1] === true)
+      case 'peerState':
+        if (!remoteClient) throw new Error('Remote client unavailable')
+        return remoteClient.state()
+      case 'peerDiscover':
+        if (!remoteClient) throw new Error('Remote client unavailable')
+        return remoteClient.discover()
+      case 'peerPair':
+        if (!remoteClient) throw new Error('Remote client unavailable')
+        return remoteClient.pair(args[0] as { hosts: string[]; port: number; code: string; serverId?: string; serverName?: string })
+      case 'peerPairUri':
+        if (!remoteClient) throw new Error('Remote client unavailable')
+        return remoteClient.pairUri(String(args[0] ?? ''))
+      case 'peerConnect':
+        if (!remoteClient) throw new Error('Remote client unavailable')
+        return remoteClient.connectById(String(args[0] ?? ''))
+      case 'peerDisconnect':
+        if (!remoteClient) throw new Error('Remote client unavailable')
+        return remoteClient.disconnect()
+      case 'peerForget':
+        if (!remoteClient) throw new Error('Remote client unavailable')
+        return remoteClient.forget(String(args[0] ?? ''))
+      case 'peerControl':
+        if (!remoteClient) throw new Error('Remote client unavailable')
+        return remoteClient.setControlMode(args[0] === 'remote' ? 'remote' : 'local', args[1] !== false, args[2] as RemotePlaybackSnapshot | undefined)
+      case 'peerCommand':
+        if (!remoteClient) throw new Error('Remote client unavailable')
+        return remoteClient.sendCommand(args[0] as RemoteCommand)
+      case 'peerImportSession':
+        if (!remoteClient) throw new Error('Remote client unavailable')
+        return remoteClient.importSession()
+      default:
+        throw new Error('Unknown remote command: ' + command)
+    }
+  })
+  ipcMain.on('remote:state', (event, snapshot: RemotePlaybackSnapshot) => {
+    if (!win || event.sender !== win.webContents || !remote) return
+    remote.pushDesktopState(snapshot)
+  })
+  ipcMain.on('remote:peerPlayback', (event, snapshot: RemotePlaybackSnapshot) => {
+    if (!win || event.sender !== win.webContents || !remoteClient) return
+    remoteClient.pushLocalPlayback(snapshot)
+  })
+  ipcMain.on('remote:library', (event, snapshot: RemoteLibrarySnapshot) => {
+    if (!win || event.sender !== win.webContents || !remote) return
+    remote.pushLibrary(snapshot)
+  })
+  ipcMain.on('remote:meta', (event, snapshot: RemoteMetaSnapshot) => {
+    if (!win || event.sender !== win.webContents || !remote) return
+    remote.pushMeta(snapshot)
+  })
+
   ipcMain.on('now', (event, raw: NowPlaying | null) => {
     if (!win || event.sender !== win.webContents) return
     setNow(raw && typeof raw === 'object' && STATUSES.has(raw.status) ? raw : null)
@@ -711,51 +891,13 @@ function registerIpc(): void {
   })
   // Lyrics come from LRCLIB, an open lyrics database with no account or key. Only the song's
   // title, artist, album and length are sent.
-  ipcMain.handle('lyrics', async (event, song: unknown): Promise<Lyrics | null> => {
+  ipcMain.handle('lyrics', (event, song: unknown): Promise<Lyrics | null> => {
     fromAppOrMini(event)
-    const s = (song && typeof song === 'object' ? song : {}) as Record<string, unknown>
-    const title = typeof s.title === 'string' ? s.title.slice(0, 200) : ''
-    const artist = typeof s.artist === 'string' ? s.artist.slice(0, 200) : ''
-    if (!title) return null
-    const headers = { 'User-Agent': 'ModernMusic (https://github.com/' + REPO + ')' }
-    const pick = (row: Record<string, unknown> | null | undefined): Lyrics | null => {
-      if (!row) return null
-      const synced = typeof row.syncedLyrics === 'string' && row.syncedLyrics.trim() ? row.syncedLyrics : undefined
-      const plain = typeof row.plainLyrics === 'string' && row.plainLyrics.trim() ? row.plainLyrics : undefined
-      const instrumental = row.instrumental === true
-      return synced || plain || instrumental ? { synced, plain, instrumental } : null
-    }
-    // An exact lookup first (it wants the length to match within a couple of seconds)…
-    if (artist && typeof s.duration === 'number' && s.duration > 0) {
-      const q = new URLSearchParams({ track_name: title, artist_name: artist, duration: String(Math.round(s.duration)) })
-      if (typeof s.album === 'string' && s.album) q.set('album_name', s.album.slice(0, 200))
-      const res = await fetch('https://lrclib.net/api/get?' + q.toString(), { headers, signal: AbortSignal.timeout(12000) })
-      if (res.ok) {
-        const hit = pick((await res.json()) as Record<string, unknown>)
-        if (hit) return hit
-      }
-    }
-    // …then a search, taking the closest in length, preferring one with timings.
-    const q = new URLSearchParams({ track_name: title })
-    if (artist) q.set('artist_name', artist)
-    const res = await fetch('https://lrclib.net/api/search?' + q.toString(), { headers, signal: AbortSignal.timeout(12000) })
-    if (!res.ok) return null
-    const rows = (await res.json()) as Array<Record<string, unknown>>
-    if (!Array.isArray(rows) || rows.length === 0) return null
-    const want = typeof s.duration === 'number' ? s.duration : 0
-    const score = (r: Record<string, unknown>): number => (want && typeof r.duration === 'number' ? Math.abs(r.duration - want) : 5) + (typeof r.syncedLyrics === 'string' && r.syncedLyrics ? 0 : 3)
-    // Only lyrics for this song: the title has to agree, and the artist too when one is known.
-    const plain = (v: unknown): string => String(v ?? '').toLowerCase().replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
-    const same = (a: string, b: string): boolean => a !== '' && b !== '' && (a.includes(b) || b.includes(a))
-    const wantTitle = plain(title)
-    const wantArtist = plain(artist.split(/,|&| feat/i)[0])
-    const fits = rows.filter((r) => same(plain(r.trackName ?? r.name), wantTitle) && (wantArtist === '' || same(plain(r.artistName), wantArtist)))
-    if (fits.length === 0 || wantTitle.length < 2) return null
-    const best = fits.slice().sort((a, b) => score(a) - score(b))[0]
-    // timings from a version of a very different length would drift, so keep only its words
-    const far = want && typeof best.duration === 'number' && Math.abs(best.duration - want) > 4
-    const out = pick(best)
-    return out && far ? { ...out, synced: undefined, plain: out.plain ?? out.synced?.replace(/^\[[^\]]*\]\s?/gm, '') } : out
+    return fetchLyrics(song)
+  })
+  ipcMain.handle('genre', (event, song: unknown): Promise<string | null> => {
+    fromAppOrMini(event)
+    return fetchGenre(song)
   })
 
   // Is there a newer release? One anonymous request to GitHub's public API; nothing about the
@@ -860,6 +1002,8 @@ if (!app.requestSingleInstanceLock()) {
     void scrobbler.load()
   })
   app.on('will-quit', () => {
+    remote?.stop()
+    remoteClient?.stop()
     globalShortcut.unregisterAll()
     tray?.destroy()
     tray = null

@@ -4,7 +4,7 @@
 
 import type { MiniAction, NowPlaying, SkipPart } from '../../../shared/types'
 import { setLiked, useLibrary } from '../state/library'
-import { currentItem, handlePlayerEvent, next, prev, seek, setVolume, toggle, toggleMute, usePlayer } from '../state/player'
+import { currentItem, handlePlayerEvent, isRemoteOutput, next, prev, seek, setVolume, toggle, toggleMute, usePlayer } from '../state/player'
 import { usePrefs } from '../state/prefs'
 import { useTogether } from '../state/together'
 import { toast } from '../state/ui'
@@ -65,7 +65,7 @@ async function lookUp(uid: string, videoId: string): Promise<void> {
 function skipAhead(): void {
   const s = usePlayer.getState()
   const item = currentItem(s)
-  const on = usePrefs.getState().skipNonMusic && useTogether.getState().role !== 'guest'
+  const on = usePrefs.getState().skipNonMusic && useTogether.getState().role !== 'guest' && !isRemoteOutput()
   if (!item || !on) {
     song = null
     parts = []

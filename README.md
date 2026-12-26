@@ -31,6 +31,7 @@ works with friends who use Spotify or Apple Music.
 - [Connect your account](#connect-your-account)
 - [Opening music links in the app](#opening-music-links-in-the-app)
 - [Listen together](#listen-together)
+- [Android app & remote control](#android-app--remote-control)
 - [Discord, Last.fm and ListenBrainz](#discord-lastfm-and-listenbrainz)
 - [Spotify (optional)](#spotify-optional)
 - [Firefox](#firefox)
@@ -58,6 +59,7 @@ works with friends who use Spotify or Apple Music.
 | **Volume by mouse wheel** | Scroll anywhere on the player bar, or on the visualizer. Scroll on the seek bar to move through the song. |
 | **Mini player** | A small window that stays on top, with the picture, controls and the line being sung. |
 | **Listen together** | Hear the same song at the same moment as your friends, from one shared queue. [How it works](#listen-together). |
+| **Android app & remote** | Native Android APK (`android/`) with full mobile YouTube Music playback and two-way Wi-Fi remote control between phone and desktop. |
 | **Discord status** | Optional: "Listening to…" on your profile, with the song's picture and progress. |
 | **Scrobbling** | Optional: Last.fm and ListenBrainz. Listens made offline are sent later. |
 | **Skip what isn't music** | Optional: jumps over the talking and skits in music videos, as marked by volunteers at [SponsorBlock](https://sponsor.ajay.app). |
@@ -151,6 +153,29 @@ Rooms go through `listen.irc.so`, a small relay that passes encrypted messages a
 what you play or what you're called, but it does see the IP addresses of the people in a room. You
 can also open a room **on your own computer**, for people on the same network, or run
 [the relay](relay) yourself.
+
+## Android app & remote control
+
+The `android/` folder contains a native Kotlin + Jetpack Compose Android app (`com.modernmusic.android`)
+that works both as a standalone YouTube Music client on your phone and as a two-way remote over Wi-Fi:
+
+- **Control your desktop from your phone:** browse your desktop library (including folders, tags, and
+  smart playlists), search, manage the queue, adjust volume, and view synced lyrics.
+- **Control your phone from your desktop:** click the phone icon in the desktop player bar (or open
+  **Connect & Phone Remote**) and switch playback to your paired Android device — the desktop UI
+  drives playback directly on the phone with queue hand-off.
+- **Automatic discovery & pairing:** the desktop advertises `_modernmusic._tcp.local.` via mDNS on
+  Wi-Fi and shows a QR code and 6-digit pairing PIN. You can also import your desktop YouTube Music
+  sign-in to a paired phone with one tap (after approving on the desktop).
+
+To build a debug APK on Windows (with Java 17–25 and Android SDK installed):
+
+```powershell
+cd android
+.\gradlew.bat assembleDebug
+```
+
+The APK is output to `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Discord, Last.fm and ListenBrainz
 
@@ -282,6 +307,7 @@ credentials and never touches the audio stream.
 | `src/renderer` | The React interface. |
 | `src/preload` | The bridge between the two. |
 | `extension` | The companion browser extension. |
+| `android` | Native Kotlin + Jetpack Compose Android app (APK) with two-way remote control. |
 | `relay` | The program that connects people listening together. |
 | `native` | The Windows helper that captures only this app's audio for the visualizer. |
 

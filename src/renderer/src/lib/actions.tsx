@@ -23,7 +23,7 @@ import {
 import type { Card, Track } from '../../../shared/types'
 import { askText } from '../components/Dialogs'
 import { addToPlaylist, createPlaylist, editablePlaylists, LIKED, loadPlaylist, removeFromPlaylist, setDisliked, setLiked, useLibrary } from '../state/library'
-import { addTag, setTag, useMeta } from '../state/meta'
+import { addTag, setGenre, setTag, useMeta } from '../state/meta'
 import { addToQueue, playNext, playTracks, startMix } from '../state/player'
 import { navigate, toast, type MenuItem } from '../state/ui'
 import { errText, yt } from './api'
@@ -94,7 +94,22 @@ export function trackMenu(tracks: Track[], ctx: { playlistId?: string; editable?
   items.push(
     { separator: true },
     { label: 'Add to playlist', icon: <ListPlus size={I} />, children: playlistSubmenu(tracks) },
-    { label: 'Tags', icon: <TagIcon size={I} />, children: tagSubmenu(tracks) }
+    { label: 'Tags', icon: <TagIcon size={I} />, children: tagSubmenu(tracks) },
+    {
+      label: 'Set genre…',
+      icon: <TagIcon size={I} />,
+      onClick: async () => {
+        const curGenre = one ? (useMeta.getState().genres[one.videoId] ?? '') : ''
+        const next = await askText({
+          title: one ? `Genre for “${one.title}”` : `Genre for ${tracks.length} songs`,
+          label: 'Genre (leave blank to clear)',
+          initial: curGenre,
+          placeholder: 'e.g. Rock, Electronic, Indie Pop',
+          confirm: 'Save'
+        })
+        if (next !== null) setGenre(tracks, next || null)
+      }
+    }
   )
   if (one) {
     items.push({

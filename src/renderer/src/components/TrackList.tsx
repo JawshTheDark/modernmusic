@@ -25,6 +25,8 @@ export interface TrackListProps {
   numbered?: boolean
   hideAlbum?: boolean
   hideHeader?: boolean
+  showGenre?: boolean
+  onGenreClick?: (genre: string) => void
   onPlay?: (index: number) => void
 }
 
@@ -43,14 +45,16 @@ export function TrackList(props: TrackListProps): ReactNode {
   const liked = useLibrary((s) => s.liked)
   const tags = useMeta((s) => s.tags)
   const trackTags = useMeta((s) => s.trackTags)
+  const genres = useMeta((s) => s.genres)
   const tagById = useMemo(() => new Map(tags.map((t) => [t.id, t])), [tags])
 
   const keys = useMemo(() => tracks.map((t, i) => t.setVideoId ?? `${t.videoId}:${i}`), [tracks])
   const canRemove = !!playlistId && (props.editable || playlistId === LIKED)
   const hasTags = useMemo(() => tracks.some((t) => (trackTags[t.videoId]?.length ?? 0) > 0), [tracks, trackTags])
+  const hasGenres = useMemo(() => !!props.showGenre && tracks.some((t) => !!genres[t.videoId]), [props.showGenre, tracks, genres])
   const hasAlbums = useMemo(() => tracks.some((t) => !!t.album), [tracks])
   const showAlbum = !props.numbered && !props.hideAlbum && hasAlbums && width >= 700
-  const showTags = hasTags && width >= 540
+  const showTags = (hasTags || hasGenres) && width >= 540
   const columns = ['40px', showAlbum ? 'minmax(0, 5fr)' : 'minmax(0, 1fr)', showAlbum && 'minmax(0, 3fr)', showTags && '140px', '32px', '52px', '32px']
     .filter(Boolean)
     .join(' ')
@@ -212,6 +216,7 @@ export function TrackList(props: TrackListProps): ReactNode {
           const key = keys[i]
           const current = t.videoId === currentId
           const rowTags = (trackTags[t.videoId] ?? []).map((id) => tagById.get(id)).filter((x) => !!x)
+          const genre = props.showGenre ? genres[t.videoId] : undefined
           return (
             <div
               key={key}
@@ -291,7 +296,18 @@ export function TrackList(props: TrackListProps): ReactNode {
                 </div>
               )}
               {showTags && <div className="c-tags">
-                {rowTags.slice(0, 3).map((tag) => (
+                {genre && (
+                  <span
+                    className="genre-chip"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      props.onGenreClick?.(genre)
+                    }}
+                  >
+                    {genre}
+                  </span>
+                )}
+                {rowTags.slice(0, genre ? 2 : 3).map((tag) => (
                   <span
                     key={tag.id}
                     className="tag-chip"
@@ -304,7 +320,7 @@ export function TrackList(props: TrackListProps): ReactNode {
                     {tag.name}
                   </span>
                 ))}
-                {rowTags.length > 3 && <span className="tag-more">+{rowTags.length - 3}</span>}
+                {rowTags.length > (genre ? 2 : 3) && <span className="tag-more">+{rowTags.length - (genre ? 2 : 3)}</span>}
               </div>}
               <div className="c-like">
                 <button

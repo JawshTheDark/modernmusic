@@ -21,7 +21,7 @@ interface Saved extends Omit<Prefs, 'startWithSystem' | 'canStartWithSystem'> {
   mini?: Box
 }
 
-const DEFAULTS: Saved = { discord: false, discordAppId: '', notify: false, skipNonMusic: false, togetherName: '', relay: '', guestsControl: true }
+const DEFAULTS: Saved = { discord: false, discordAppId: '', notify: false, skipNonMusic: false, togetherName: '', relay: '', guestsControl: true, experimentalSongs: true }
 const file = (): string => join(app.getPath('userData'), 'data', 'prefs.json')
 let saved: Saved | null = null
 
@@ -81,14 +81,14 @@ async function setStartWithSystem(on: boolean): Promise<void> {
 // ---- what the interface sees and may change ----
 
 export async function publicPrefs(): Promise<Prefs> {
-  const { discord, discordAppId, notify, skipNonMusic, togetherName, relay, guestsControl } = prefs()
-  return { discord, discordAppId, notify, skipNonMusic, togetherName, relay, guestsControl, startWithSystem: await startsWithSystem(), canStartWithSystem: app.isPackaged }
+  const { discord, discordAppId, notify, skipNonMusic, togetherName, relay, guestsControl, experimentalSongs } = prefs()
+  return { discord, discordAppId, notify, skipNonMusic, togetherName, relay, guestsControl, experimentalSongs, startWithSystem: await startsWithSystem(), canStartWithSystem: app.isPackaged }
 }
 
 export async function changePrefs(raw: unknown): Promise<Prefs> {
   const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const patch: Partial<Saved> = {}
-  for (const key of ['discord', 'notify', 'skipNonMusic', 'guestsControl'] as const) {
+  for (const key of ['discord', 'notify', 'skipNonMusic', 'guestsControl', 'experimentalSongs'] as const) {
     const value = p[key]
     if (typeof value === 'boolean') patch[key] = value
   }

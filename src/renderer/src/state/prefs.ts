@@ -14,7 +14,8 @@ export const usePrefs = create<Prefs>(() => ({
   canStartWithSystem: false,
   togetherName: '',
   relay: '',
-  guestsControl: true
+  guestsControl: true,
+  experimentalSongs: true
 }))
 
 export async function hydratePrefs(): Promise<void> {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, Settings, Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Puzzle, RefreshCw, Search, Upload, User, Users, X } from 'lucide-react'
+import { ArrowLeftRight, Settings, Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Link2, LogOut, Monitor, Puzzle, RefreshCw, Search, Upload, User, Users, X } from 'lucide-react'
 import type { AppEvent, LinkInfo } from '../../shared/types'
 import { ContextMenu, ScrollContext, Spinner, Toasts } from './components/Basics'
 import { CommandPalette } from './components/CommandPalette'
@@ -9,8 +9,11 @@ import { Sidebar } from './components/Sidebar'
 import { openSettings } from './components/Settings'
 import { useShortcuts } from './components/Shortcuts'
 import { openTogether } from './components/Together'
-import { carryOut, startBackground } from './lib/background'
+import { startBackground } from './lib/background'
+import { carryOut } from './lib/background'
+import { openConnect } from './components/ConnectDialog'
 import { hydratePrefs } from './state/prefs'
+import { handleRemoteEvent, pairPeerUri, startRemote } from './state/remote'
 import { handleTogether, isInvite, useTogether } from './state/together'
 import { openSpotify } from './components/Spotify'
 import { Visualizer } from './components/Visualizer'
@@ -27,6 +30,7 @@ import { goBack, goForward, navigate, openMenuAt, toast, useUI, type MenuItem, t
 import { HomeView, LibraryView, SearchView } from './views/Browse'
 import { AlbumView, ArtistView, PlaylistView } from './views/Collection'
 import { SmartView, StatsView, TagView } from './views/Local'
+import { SongsView } from './views/SongsView'
 import { DuplicatesView, HistoryView, RepairView } from './views/Tools'
 
 // ---------- start-up ----------
@@ -37,12 +41,17 @@ function boot(): Promise<void> {
   booting ??= (async () => {
     await Promise.all([hydrateMeta(), hydrateLibrary(), hydratePlayer(), hydratePrefs()])
     startBackground()
+    startRemote()
     void refreshSpotify()
     // A link from outside (the browser extension, a modernmusic:// link, the command line) is
     // opened once the app is past its sign-in screens; until then it waits in the main process.
     const takeLink = async (): Promise<void> => {
       if (useLibrary.getState().phase !== 'ready') return
       const link = await window.api.takeLink()
+      if (link && link.startsWith('modernmusic://remote')) {
+        void pairPeerUri(link).catch((err) => toast(String(err), { kind: 'error' }))
+        return
+      }
       if (link && isInvite(link)) return openTogether(link)
       // clicked somewhere outside the app, so they want to hear it now
       if (link) void openSharedLink(link, 'play')
@@ -55,6 +64,7 @@ function boot(): Promise<void> {
     })
     const onEvent = (event: AppEvent): void => {
       handlePlayerEvent(event)
+      handleRemoteEvent(event)
       if (event.type === 'do') return carryOut(event.action, event.value)
       if (event.type === 'together') return handleTogether(event.event)
       if (event.type === 'notice') return void toast(event.text, { kind: 'error' })
@@ -278,10 +288,12 @@ function Titlebar(props: { bare?: boolean }): ReactNode {
 // ---------- screens shown instead of the app ----------
 
 function Gate(props: { children: ReactNode }): ReactNode {
+  const modal = useUI((s) => s.modal)
   return (
     <div className="app gate-layout">
       <Titlebar bare />
       <div className="gate">{props.children}</div>
+      {modal}
       <Toasts />
     </div>
   )
@@ -319,6 +331,7 @@ function LinkScreen(): ReactNode {
   const [info, setInfo] = useState<LinkInfo | null>(null)
   const [copied, setCopied] = useState(false)
   const [pathCopied, setPathCopied] = useState<'chromium' | 'firefox' | null>(null)
+  const modal = useUI((s) => s.modal)
   const copyPath = (which: 'chromium' | 'firefox', path: string): void => {
     void navigator.clipboard.writeText(path)
     setPathCopied(which)
@@ -408,11 +421,19 @@ function LinkScreen(): ReactNode {
           </li>
         </ol>
 
-        <button className="btn big" onClick={browseSignedOut}>
-          Browse without connecting
-        </button>
-        <p className="gate-fine">Without connecting you can search and play, but with YouTube’s ads and no personal library.</p>
+        <div className="gate-actions">
+          <button className="btn primary big" onClick={openConnect}>
+            <Monitor size={16} /> Remote control another PC on Wi-Fi
+          </button>
+          <button className="btn big" onClick={browseSignedOut}>
+            Browse without connecting
+          </button>
+        </div>
+        <p className="gate-fine">
+          You can control another Modern Music desktop on your network right away (and optionally import its YouTube sign-in), or browse signed out with ads.
+        </p>
       </div>
+      {modal}
       <Toasts />
     </div>
   )
@@ -465,6 +486,8 @@ function RouteView(props: { route: Route }): ReactNode {
       return <LibraryView />
     case 'recent':
       return <HistoryView />
+    case 'songs':
+      return <SongsView />
     case 'dupes':
       return <DuplicatesView />
     case 'repair':

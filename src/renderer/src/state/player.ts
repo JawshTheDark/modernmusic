@@ -2,7 +2,7 @@
 // which single video to load; when it reports the end, the next queue entry is loaded.
 
 import { create } from 'zustand'
-import type { AppEvent, NowPlayingMeta, Track } from '../../../shared/types'
+import type { AppEvent, NowPlayingMeta, RemoteCommand, RemotePlaybackSnapshot, Track } from '../../../shared/types'
 import { errText, yt } from '../lib/api'
 import { artistNames, debounce, shuffled, songKey, thumb, uid } from '../lib/util'
 import { recordPlay, remember } from './meta'
@@ -91,6 +91,160 @@ let crossedFor: string | null = null
 
 const engine = (command: string, ...args: unknown[]): void => {
   window.api.player(command, ...args).catch((err) => toast(errText(err), { kind: 'error' }))
+}
+
+// ---------- remote phone output ("Play on Phone") ----------
+
+export interface RemoteOutputAdapter {
+  deviceId: string
+  deviceName: string
+  send: (command: RemoteCommand) => void
+}
+
+let remoteOutput: RemoteOutputAdapter | null = null
+let savedDesktop: {
+  queue: QueueItem[]
+  index: number
+  time: number
+  volume: number
+  muted: boolean
+  shuffle: boolean
+  repeat: Repeat
+  autoplay: boolean
+  rate: number
+} | null = null
+
+export const isRemoteOutput = (): boolean => remoteOutput !== null
+
+export function exportPlaybackSnapshot(): RemotePlaybackSnapshot {
+  const s = get()
+  return {
+    status: s.status,
+    queue: s.queue.slice(0, 500).map((q) => ({ uid: q.uid, track: q.track, ...(q.auto ? { auto: true } : {}) })),
+    index: s.index,
+    time: s.time,
+    duration: s.duration,
+    loaded: s.loaded,
+    volume: s.volume,
+    muted: s.muted,
+    shuffle: s.shuffle,
+    repeat: s.repeat,
+    autoplay: s.autoplay,
+    rate: s.rate,
+    ad: s.ad,
+    sleepUntil: s.sleepUntil,
+    sleepTrackEnd: s.sleepTrackEnd,
+    updatedAt: Date.now()
+  }
+}
+
+export function loadSnapshot(snapshot: RemotePlaybackSnapshot, autoplay?: boolean): void {
+  const queue: QueueItem[] = (snapshot.queue ?? []).map((q) => ({
+    uid: q.uid || uid(),
+    track: q.track,
+    order: orderCounter++,
+    ...(q.auto ? { auto: true } : {})
+  }))
+  const index = queue.length > 0 ? Math.max(0, Math.min(snapshot.index ?? 0, queue.length - 1)) : -1
+  const shouldPlay = autoplay ?? (snapshot.status === 'playing' || snapshot.status === 'loading' || snapshot.status === 'buffering')
+  set({
+    queue,
+    index,
+    shuffle: !!snapshot.shuffle,
+    repeat: snapshot.repeat === 'all' || snapshot.repeat === 'one' ? snapshot.repeat : 'off',
+    autoplay: snapshot.autoplay !== false,
+    rate: Math.max(0.25, Math.min(2, snapshot.rate || 1)),
+    volume: Math.max(0, Math.min(100, Math.round(snapshot.volume ?? get().volume))),
+    muted: !!snapshot.muted
+  })
+  if (index >= 0) {
+    start(index, { autoplay: shouldPlay, at: Math.max(0, snapshot.time || 0) })
+    engine('volume', get().volume)
+    engine('mute', get().muted)
+    engine('rate', get().rate)
+  } else {
+    engine('stop')
+    set({ status: 'idle', time: 0, duration: 0, loaded: 0, ad: false })
+  }
+}
+
+export function applyRemoteSnapshot(snapshot: RemotePlaybackSnapshot): void {
+  if (!remoteOutput) return
+  const queue: QueueItem[] = (snapshot.queue ?? []).map((q, i) => ({
+    uid: q.uid || `rem-${i}`,
+    track: q.track,
+    order: i,
+    ...(q.auto ? { auto: true } : {})
+  }))
+  const index = queue.length > 0 ? Math.max(-1, Math.min(snapshot.index ?? -1, queue.length - 1)) : -1
+  set({
+    queue,
+    index,
+    status: snapshot.status ?? 'idle',
+    time: Math.max(0, snapshot.time || 0),
+    duration: Math.max(0, snapshot.duration || 0),
+    loaded: Math.max(0, Math.min(1, snapshot.loaded || 0)),
+    volume: Math.max(0, Math.min(100, Math.round(snapshot.volume ?? 80))),
+    muted: !!snapshot.muted,
+    shuffle: !!snapshot.shuffle,
+    repeat: snapshot.repeat === 'all' || snapshot.repeat === 'one' ? snapshot.repeat : 'off',
+    autoplay: snapshot.autoplay !== false,
+    rate: Math.max(0.25, Math.min(2, snapshot.rate || 1)),
+    ad: !!snapshot.ad,
+    sleepUntil: snapshot.sleepUntil ?? null,
+    sleepTrackEnd: !!snapshot.sleepTrackEnd
+  })
+}
+
+export function setRemoteOutput(
+  adapter: RemoteOutputAdapter | null,
+  options?: { restoreSnapshot?: RemotePlaybackSnapshot; autoplay?: boolean }
+): void {
+  if (adapter) {
+    if (!remoteOutput) {
+      const s = get()
+      savedDesktop = {
+        queue: s.queue,
+        index: s.index,
+        time: s.time,
+        volume: s.volume,
+        muted: s.muted,
+        shuffle: s.shuffle,
+        repeat: s.repeat,
+        autoplay: s.autoplay,
+        rate: s.rate
+      }
+      engine('stop')
+    }
+    remoteOutput = adapter
+    return
+  }
+  if (!remoteOutput) return
+  remoteOutput = null
+  if (options?.restoreSnapshot) {
+    savedDesktop = null
+    loadSnapshot(options.restoreSnapshot, options.autoplay)
+    return
+  }
+  const back = savedDesktop
+  savedDesktop = null
+  if (back) {
+    set({
+      queue: back.queue,
+      index: back.index,
+      time: back.time,
+      volume: back.volume,
+      muted: back.muted,
+      shuffle: back.shuffle,
+      repeat: back.repeat,
+      autoplay: back.autoplay,
+      rate: back.rate,
+      status: back.index >= 0 ? 'paused' : 'idle',
+      duration: back.index >= 0 ? (back.queue[back.index]?.track.duration ?? 0) : 0
+    })
+    if (back.index >= 0) start(back.index, { autoplay: false, at: back.time })
+    else engine('stop')
+  }
 }
 
 /** New queue entries for these songs. */
@@ -369,6 +523,12 @@ export function playTracks(tracks: Track[], at?: number, options: { shuffle?: bo
   const startIndex = at ?? 0
   // one song picked out of a list is that song; a Play button is the whole list
   if (guest) return guest.add(options.shuffle ? shuffled(tracks) : at !== undefined ? [tracks[at]] : tracks, { at: 'end' })
+  if (remoteOutput) {
+    const list = playable(tracks)
+    if (list.length === 0) return void toast('Nothing playable here', { kind: 'error' })
+    remoteOutput.send({ type: 'playTracks', tracks: list, startIndex: Math.max(0, list.indexOf(tracks[startIndex])), shuffle: options.shuffle })
+    return
+  }
   const list = playable(tracks)
   if (list.length === 0) {
     toast('Nothing playable here', { kind: 'error' })
@@ -413,6 +573,11 @@ export function playNext(tracks: Track[]): void {
   if (guest) return guest.add(tracks, { at: 'next' })
   const list = playable(tracks)
   if (list.length === 0) return
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'playNext', tracks: list })
+    toast(list.length === 1 ? `“${list[0].title}” plays next on ${remoteOutput.deviceName}` : `${list.length} songs play next on ${remoteOutput.deviceName}`)
+    return
+  }
   const s = get()
   if (s.queue.length === 0) return playTracks(list)
   const queue = s.queue.slice()
@@ -425,6 +590,11 @@ export function addToQueue(tracks: Track[], options: { quiet?: boolean } = {}): 
   if (guest) return guest.add(tracks, { at: 'end' })
   const list = playable(tracks)
   if (list.length === 0) return
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'addToQueue', tracks: list })
+    if (!options.quiet) toast(list.length === 1 ? `Added “${list[0].title}” to ${remoteOutput.deviceName}` : `Added ${list.length} songs to ${remoteOutput.deviceName}`)
+    return
+  }
   const s = get()
   if (s.queue.length === 0) return playTracks(list)
   set({ queue: [...s.queue, ...toItems(list)] })
@@ -437,6 +607,10 @@ export function playNow(tracks: Track[]): void {
   if (guest) return guest.add(tracks, { at: 'next' })
   const list = playable(tracks)
   if (list.length === 0) return
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'playNow', tracks: list })
+    return
+  }
   const s = get()
   if (s.queue.length === 0) return playTracks(list)
   const queue = s.queue.slice()
@@ -455,6 +629,10 @@ export function insertAt(tracks: Track[], position: number): void {
   if (guest) return guest.add(tracks, place)
   const list = playable(tracks)
   if (list.length === 0) return
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'addToQueue', tracks: list })
+    return
+  }
   if (s.queue.length === 0) return playTracks(list)
   putIn(toItems(list), place)
 }
@@ -494,6 +672,17 @@ function fresh(existing: QueueItem[], candidates: Track[]): Track[] {
 }
 
 export async function startRadio(track: Track): Promise<void> {
+  if (remoteOutput) {
+    const out = remoteOutput
+    out.send({ type: 'playTracks', tracks: [track] })
+    try {
+      const more = await yt.radio(track.videoId)
+      if (more.length > 0 && remoteOutput === out) out.send({ type: 'addToQueue', tracks: fresh(get().queue, more) })
+    } catch (err) {
+      toast('Could not build a radio: ' + errText(err), { kind: 'error' })
+    }
+    return
+  }
   playTracks([track], 0, { keep: true })
   try {
     const more = await yt.radio(track.videoId)
@@ -540,6 +729,11 @@ export async function startMix(seeds: Track[], options: { append?: boolean } = {
       return
     }
     if (guest) return guest.add(mixed, { at: 'end' })
+    if (remoteOutput) {
+      remoteOutput.send({ type: 'addToQueue', tracks: mixed })
+      toast(`Added ${mixed.length} mix songs on ${remoteOutput.deviceName}`)
+      return
+    }
     set({ queue: [...s.queue, ...toItems(mixed, true)] })
     toast(append ? `Added a ${mixed.length}-song mix to the queue` : `Mix ready — ${mixed.length} songs up next`)
   } catch (err) {
@@ -571,6 +765,10 @@ async function extendWithRadio(): Promise<boolean> {
 
 export function next(auto = false): void {
   if (guest) return auto ? undefined : guest.ask('next')
+  if (remoteOutput) {
+    if (!auto) remoteOutput.send({ type: 'next' })
+    return
+  }
   const s = get()
   if (s.queue.length === 0) return
   if (s.index < s.queue.length - 1) return start(s.index + 1)
@@ -588,6 +786,10 @@ export function next(auto = false): void {
 
 export function prev(): void {
   if (guest) return guest.ask('prev')
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'prev' })
+    return
+  }
   const s = get()
   if (s.queue.length === 0) return
   if (s.time > 4 || s.index === 0) return seek(0)
@@ -596,6 +798,10 @@ export function prev(): void {
 
 export function toggle(): void {
   if (guest) return guest.ask('toggle')
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'toggle' })
+    return
+  }
   const s = get()
   if (!currentItem(s)) return
   if (s.status === 'playing' || s.status === 'buffering' || s.status === 'loading') {
@@ -613,6 +819,12 @@ export function seek(seconds: number): void {
   const s = get()
   if (!currentItem(s)) return
   if (guest) return guest.ask('seek', seconds)
+  if (remoteOutput) {
+    const t = Math.max(0, Math.min(seconds, s.duration > 0 ? s.duration - 0.25 : seconds))
+    set({ time: t })
+    remoteOutput.send({ type: 'seek', time: t })
+    return
+  }
   const t = Math.max(0, Math.min(seconds, s.duration > 0 ? s.duration - 0.25 : seconds))
   set({ time: t })
   engine('seek', t)
@@ -620,6 +832,11 @@ export function seek(seconds: number): void {
 
 export function setVolume(volume: number): void {
   const v = Math.max(0, Math.min(100, Math.round(volume)))
+  if (remoteOutput) {
+    set({ volume: v, muted: v === 0 ? get().muted : false })
+    remoteOutput.send({ type: 'volume', volume: v })
+    return
+  }
   if (v > 0 && get().muted) engine('mute', false) // or the second player would stay muted
   set({ volume: v, muted: v === 0 ? get().muted : false })
   engine('volume', v)
@@ -628,17 +845,29 @@ export function setVolume(volume: number): void {
 export function toggleMute(): void {
   const muted = !get().muted
   set({ muted })
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'mute', muted })
+    return
+  }
   engine('mute', muted)
 }
 
 export function jumpTo(itemUid: string): void {
   const i = get().queue.findIndex((q) => q.uid === itemUid)
+  if (remoteOutput && i >= 0) {
+    remoteOutput.send({ type: 'jump', uid: itemUid, index: i })
+    return
+  }
   if (i >= 0 && guest) return guest.jump(itemUid)
   if (i >= 0) start(i)
 }
 
 export function removeFromQueue(uids: string[]): void {
   if (guest) return guest.remove(uids)
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'removeFromQueue', uids })
+    return
+  }
   const s = get()
   const gone = new Set(uids)
   const current = currentItem(s)
@@ -660,6 +889,10 @@ export function removeFromQueue(uids: string[]): void {
 }
 
 export function moveInQueue(uids: string[], beforeUid: string | null): void {
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'moveInQueue', uids, beforeUid })
+    return
+  }
   const moving = new Set(uids)
   const rest = get().queue.filter((q) => !moving.has(q.uid))
   const at = beforeUid ? rest.findIndex((q) => q.uid === beforeUid) : -1
@@ -692,6 +925,10 @@ export function takeOut(uids: string[]): void {
 /** Drops everything after the song that is playing. */
 export function clearUpcoming(): void {
   if (guest) return guest.clearUpcoming()
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'clearUpcoming' })
+    return
+  }
   const s = get()
   keepQueue()
   set({ queue: s.queue.slice(0, s.index + 1) })
@@ -700,6 +937,10 @@ export function clearUpcoming(): void {
 /** Empties the queue and stops playback. The toast can put it all back. */
 export function clearQueue(): void {
   if (guest) return guest.refuse()
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'clearQueue' })
+    return
+  }
   const s = get()
   if (s.queue.length === 0) return
   keepQueue()
@@ -718,6 +959,10 @@ export function clearQueue(): void {
 
 export function toggleShuffle(): void {
   if (guest) return guest.ask('shuffle')
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'shuffle' })
+    return
+  }
   const s = get()
   const head = s.queue.slice(0, s.index + 1)
   const tail = s.queue.slice(s.index + 1)
@@ -727,11 +972,21 @@ export function toggleShuffle(): void {
 
 export function cycleRepeat(): void {
   if (guest) return guest.ask('repeat')
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'repeat' })
+    return
+  }
   const order: Repeat[] = ['off', 'all', 'one']
   set({ repeat: order[(order.indexOf(get().repeat) + 1) % order.length] })
 }
 
-export const toggleAutoplay = (): void => set({ autoplay: !get().autoplay })
+export const toggleAutoplay = (): void => {
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'autoplay' })
+    return
+  }
+  set({ autoplay: !get().autoplay })
+}
 
 export function setBlend(seconds: number): void {
   set({ blend: seconds })
@@ -745,12 +1000,21 @@ export function setLevel(on: boolean): void {
 export function setRate(value: number): void {
   if (guest) return guest.refuse()
   const rate = Math.max(0.25, Math.min(2, value))
+  if (remoteOutput) {
+    set({ rate })
+    remoteOutput.send({ type: 'rate', rate })
+    return
+  }
   set({ rate })
   engine('rate', rate)
 }
 
 /** minutes until sleep, 'track' to stop at the end of this song, or null to cancel. */
 export function setSleep(spec: number | 'track' | null): void {
+  if (remoteOutput) {
+    remoteOutput.send({ type: 'sleep', spec })
+    return
+  }
   if (sleepHandle) {
     clearTimeout(sleepHandle)
     sleepHandle = null
@@ -788,6 +1052,9 @@ const ERRORS: Record<number, string> = {
 }
 
 export function handlePlayerEvent(event: AppEvent): void {
+  if (remoteOutput && (event.type === 'state' || event.type === 'tick' || event.type === 'ended' || event.type === 'error')) {
+    return
+  }
   const s = get()
   const item = currentItem(s)
   switch (event.type) {

@@ -13,6 +13,7 @@ import {
   ListMusic,
   ListPlus,
   LoaderCircle,
+  Monitor,
   Moon,
   Pause,
   PictureInPicture2,
@@ -22,6 +23,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Smartphone,
   Trash2,
   Undo2,
   Volume1,
@@ -58,6 +60,8 @@ import {
 import { navigate, openMenu, openMenuAt, openVisual, toast, toggleQueue, useUI, type MenuItem } from '../state/ui'
 import { droppedLinks, openSharedLink } from '../lib/share'
 import { useTogether } from '../state/together'
+import { useRemote } from '../state/remote'
+import { openConnect } from './ConnectDialog'
 import { LyricsPanel } from './Lyrics'
 import { keyName } from './Shortcuts'
 import { openTogether } from './Together'
@@ -204,6 +208,12 @@ export function PlayerBar(): ReactNode {
   const liked = useLibrary((s) => (item ? !!s.liked[item.track.videoId] : false))
   const disliked = useLibrary((s) => (item ? !!s.disliked[item.track.videoId] : false))
   const queueOpen = useUI((s) => s.queueOpen)
+  const remoteTarget = useRemote((s) => s.activeTarget)
+  const remoteName = useRemote((s) => s.activeTargetName)
+  const remoteKind = useRemote((s) => s.activeTargetKind)
+  const remoteOnline = useRemote(
+    (s) => (s.info?.devices.some((d) => d.connected) ?? false) || s.peer?.status === 'connected'
+  )
   const track = item?.track
   const busy = status === 'loading' || status === 'buffering'
   const playing = status === 'playing' || busy
@@ -288,6 +298,29 @@ export function PlayerBar(): ReactNode {
 
       <div className="pb-right">
         {wheel.note}
+        {remoteTarget !== 'desktop' && (
+          <button
+            className="remote-bar-pill"
+            title={remoteKind === 'desktop' ? 'Remote desktop connected — click to switch devices' : 'Playing on device — click to switch devices'}
+            onClick={openConnect}
+          >
+            {remoteKind === 'desktop' ? <Monitor size={13} /> : <Smartphone size={13} />} {remoteName ?? 'Remote'}
+          </button>
+        )}
+        <button
+          className={cx('icon-btn', (remoteOnline || remoteTarget !== 'desktop') && 'active')}
+          title={
+            remoteTarget !== 'desktop'
+              ? `${remoteKind === 'desktop' && remoteTarget.startsWith('peer:') ? 'Controlling' : 'Playing on'} ${remoteName ?? 'remote device'}`
+              : remoteOnline
+                ? 'Device connected — switch playback or remote'
+                : 'Connect phone, tablet, or another computer'
+          }
+          aria-label="Connect & Remote Control"
+          onClick={openConnect}
+        >
+          {remoteKind === 'desktop' && remoteTarget !== 'desktop' ? <Monitor size={17} /> : <Smartphone size={17} />}
+        </button>
         <button className="icon-btn" title="Mini player" aria-label="Mini player" onClick={() => void window.api.mini('open')}>
           <PictureInPicture2 size={17} />
         </button>

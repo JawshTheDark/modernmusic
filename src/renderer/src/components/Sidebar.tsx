@@ -14,6 +14,7 @@ import {
   Home,
   Library,
   ListEnd,
+  ListMusic,
   ListStart,
   Palette,
   Play,
@@ -49,6 +50,7 @@ import {
   type SmartPlaylist
 } from '../state/meta'
 import { navigate, openMenu, openMenuAt, toast, useUI, type MenuItem, type Route } from '../state/ui'
+import { usePrefs } from '../state/prefs'
 import { openSmartEditor } from '../views/Local'
 import { Art } from './Basics'
 import { askConfirm, askText } from './Dialogs'
@@ -56,12 +58,13 @@ import { openTransfer } from './Spotify'
 
 const I = 15
 
-function NavLink(props: { route: Route; icon: ReactNode; label: string }): ReactNode {
+function NavLink(props: { route: Route; icon: ReactNode; label: string; badge?: string }): ReactNode {
   const active = useUI((s) => s.route.name === props.route.name)
   return (
     <button className={cx('nav-link', active && 'active')} onClick={() => navigate(props.route)}>
       {props.icon}
       <span>{props.label}</span>
+      {props.badge && <span className="exp-badge">{props.badge}</span>}
     </button>
   )
 }
@@ -269,6 +272,7 @@ function FolderBlock(props: { folder: Folder; children: ReactNode; count: number
 
 export function Sidebar(): ReactNode {
   const playlists = useLibrary((s) => s.playlists)
+  const experimentalSongs = usePrefs((s) => s.experimentalSongs)
   const sync = useLibrary((s) => s.sync)
   const signedIn = useLibrary((s) => !!s.account?.signedIn)
   const folders = useMeta((s) => s.folders)
@@ -316,6 +320,7 @@ export function Sidebar(): ReactNode {
       <nav className="nav">
         <NavLink route={{ name: 'home' }} icon={<Home size={18} />} label="Home" />
         <NavLink route={{ name: 'library' }} icon={<Library size={18} />} label="Library" />
+        {experimentalSongs && <NavLink route={{ name: 'songs' }} icon={<ListMusic size={18} />} label="Song list" badge="Exp" />}
         <NavLink route={{ name: 'recent' }} icon={<History size={18} />} label="History" />
         <NavLink route={{ name: 'stats' }} icon={<BarChart3 size={18} />} label="Listening stats" />
       </nav>

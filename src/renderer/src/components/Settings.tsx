@@ -3,7 +3,7 @@
 // belong to the account — connecting, Spotify, signing out — stay in the account menu.)
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { Download, Keyboard, RefreshCw, Upload } from 'lucide-react'
+import { Download, Keyboard, RefreshCw, Smartphone, Upload } from 'lucide-react'
 import type { DiscordState, ScrobbleStatus } from '../../../shared/types'
 import { errText } from '../lib/api'
 import { exportBackup, importBackup } from '../lib/backup'
@@ -11,7 +11,8 @@ import { checkForUpdate } from '../lib/update'
 import { cx, plural } from '../lib/util'
 import { setBlend, setLevel, usePlayer } from '../state/player'
 import { setPrefs, usePrefs } from '../state/prefs'
-import { closeModal, openModal, toast } from '../state/ui'
+import { closeModal, navigate, openModal, toast, useUI } from '../state/ui'
+import { openConnect } from './ConnectDialog'
 import { Modal } from './Dialogs'
 import { openShortcuts } from './Shortcuts'
 
@@ -188,7 +189,7 @@ function Scrobbling(): ReactNode {
 function SettingsDialog(): ReactNode {
   const level = usePlayer((s) => s.level)
   const blend = usePlayer((s) => s.blend)
-  const { skipNonMusic, notify, startWithSystem, canStartWithSystem } = usePrefs()
+  const { skipNonMusic, notify, startWithSystem, canStartWithSystem, experimentalSongs } = usePrefs()
   const [version, setVersion] = useState('')
   useEffect(() => {
     void window.api.info().then((i) => setVersion(i.version))
@@ -227,6 +228,23 @@ function SettingsDialog(): ReactNode {
         <button className="btn" onClick={openShortcuts}>
           <Keyboard size={15} /> Show
         </button>
+      </Row>
+      <Row title="Phone, tablet & desktop remote" note="Pair your phone, tablet, or another PC (like a Surface) to control playback either way over Wi-Fi.">
+        <button className="btn" onClick={openConnect}>
+          <Smartphone size={15} /> Connect…
+        </button>
+      </Row>
+
+      <h3 className="setting-group">Experimental</h3>
+      <Row title="Song list view" note="Flattens your playlists into one song list to sort and filter by artist, genre, or category.">
+        <Switch
+          label="Song list view"
+          on={experimentalSongs}
+          set={(on) => {
+            void setPrefs({ experimentalSongs: on })
+            if (!on && useUI.getState().route.name === 'songs') navigate({ name: 'library' })
+          }}
+        />
       </Row>
 
       <h3 className="setting-group">Share what you play</h3>

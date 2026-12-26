@@ -1,0 +1,424 @@
+import assert from 'node:assert/strict'
+import { createHmac, randomBytes } from 'node:crypto'
+import { connect as tcpConnect } from 'node:net'
+import { test } from 'node:test'
+import { buildMdnsResponse, encodeDnsName, parseMdnsResponse, parseQuestions, readDnsName, SERVICE_TYPE } from './mdns'
+import { RemoteServer } from './remote'
+import { parseRemotePairUri, RemotePeerClient } from './remoteClient'
+import type { RemoteCommand, RemotePlaybackSnapshot, YtApi } from '../shared/types'
+
+const hmac = (code: string, message: string): string =>
+  createHmac('sha256', code).update(message).digest('base64url')
+
+/** Tiny test WebSocket client over raw TCP so tests have zero external deps. */
+async function openTestWs(port: number, deviceId: string, token: string): Promise<{
+  nextJson: () => Promise<Record<string, unknown>>
+  sendJson: (payload: unknown) => void
+  close: () => void
+}> {
+  return new Promise((resolve, reject) => {
+    const key = randomBytes(16).toString('base64')
+    const socket = tcpConnect(port, '127.0.0.1')
+    let buf = Buffer.alloc(0)
+    let upgraded = false
+    const messages: Record<string, unknown>[] = []
+    const waiters: Array<(msg: Record<string, unknown>) => void> = []
+
+    const pushMsg = (raw: string): void => {
+      const parsed = JSON.parse(raw) as Record<string, unknown>
+      const w = waiters.shift()
+      if (w) w(parsed)
+      else messages.push(parsed)
+    }
+
+    const drainFrames = (): void => {
+      while (buf.length >= 2) {
+        const opcode = buf[0] & 0x0f
+        let len = buf[1] & 0x7f
+        let offset = 2
+        if (len === 126) {
+          if (buf.length < 4) return
+          len = buf.readUInt16BE(2)
+          offset = 4
+        } else if (len === 127) {
+          if (buf.length < 10) return
+          len = Number(buf.readBigUInt64BE(2))
+          offset = 10
+        }
+        if (buf.length < offset + len) return
+        const payload = buf.subarray(offset, offset + len)
+        buf = buf.subarray(offset + len)
+        if (opcode === 0x1) pushMsg(payload.toString('utf8'))
+      }
+    }
+
+    socket.on('error', reject)
+    socket.on('connect', () => {
+      socket.write(
+        [
+          `GET /ws?deviceId=${encodeURIComponent(deviceId)}&token=${encodeURIComponent(token)} HTTP/1.1`,
+          `Host: 127.0.0.1:${port}`,
+          'Upgrade: websocket',
+          'Connection: Upgrade',
+          `Sec-WebSocket-Key: ${key}`,
+          'Sec-WebSocket-Version: 13',
+          '\r\n'
+        ].join('\r\n')
+      )
+    })
+
+    socket.on('data', (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk])
+      if (!upgraded) {
+        const sep = buf.indexOf('\r\n\r\n')
+        if (sep < 0) return
+        const head = buf.subarray(0, sep).toString('utf8')
+        buf = buf.subarray(sep + 4)
+        if (!head.startsWith('HTTP/1.1 101')) {
+          reject(new Error(`Upgrade failed: ${head.split('\r\n')[0]}`))
+          socket.destroy()
+          return
+        }
+        upgraded = true
+        drainFrames()
+        resolve({
+          nextJson: () => {
+            const ready = messages.shift()
+            if (ready) return Promise.resolve(ready)
+            return new Promise((res) => waiters.push(res))
+          },
+          sendJson: (payload: unknown) => {
+            const data = Buffer.from(JSON.stringify(payload), 'utf8')
+            const mask = randomBytes(4)
+            const masked = Buffer.allocUnsafe(data.length)
+            for (let i = 0; i < data.length; i++) masked[i] = data[i] ^ mask[i & 3]
+            let header: Buffer
+            if (data.length < 126) {
+              header = Buffer.allocUnsafe(2)
+              header[0] = 0x81
+              header[1] = 0x80 | data.length
+            } else {
+              header = Buffer.allocUnsafe(4)
+              header[0] = 0x81
+              header[1] = 0x80 | 126
+              header.writeUInt16BE(data.length, 2)
+            }
+            socket.write(Buffer.concat([header, mask, masked]))
+          },
+          close: () => socket.end()
+        })
+      } else {
+        drainFrames()
+      }
+    })
+  })
+}
+
+test('mDNS packet encodes and parses DNS-SD query/response cleanly', () => {
+  const encoded = encodeDnsName(SERVICE_TYPE)
+  const decoded = readDnsName(encoded, 0)
+  assert.equal(decoded?.name, SERVICE_TYPE)
+
+  const response = buildMdnsResponse({
+    instanceName: 'MyPC (abcd)',
+    hostName: 'modernmusic-abcd1234',
+    port: 8810,
+    ip: '192.168.1.42',
+    txt: ['v=2', 'id=abcd1234', 'name=MyPC', 'port=8810'],
+    ttl: 120,
+    includeMetaPtr: true
+  })
+  assert.ok(response && response.length > 40)
+
+  // Construct a standard PTR query for _modernmusic._tcp.local
+  const header = Buffer.alloc(12)
+  header.writeUInt16BE(1, 4) // 1 question
+  const qname = encodeDnsName(SERVICE_TYPE)
+  const qtail = Buffer.alloc(4)
+  qtail.writeUInt16BE(12, 0) // PTR
+  qtail.writeUInt16BE(1, 2) // IN
+  const qs = parseQuestions(Buffer.concat([header, qname, qtail]))
+  assert.equal(qs.length, 1)
+  assert.equal(qs[0].name, SERVICE_TYPE)
+  assert.equal(qs[0].qtype, 12)
+
+  const parsed = parseMdnsResponse(response)
+  assert.equal(parsed?.serverId, 'abcd1234')
+  assert.equal(parsed?.displayName, 'MyPC')
+  assert.equal(parsed?.host, '192.168.1.42')
+  assert.equal(parsed?.port, 8810)
+})
+
+test('RemoteServer handles pairing, REST proxy, and two-way WebSocket control', async () => {
+  let stored: unknown = {
+    enabled: true,
+    serverId: 'testserver01',
+    code: '654321',
+    allowSessionSync: true,
+    devices: []
+  }
+
+  const receivedCommands: RemoteCommand[] = []
+  const receivedTargets: Array<{ target: string; handoff?: boolean }> = []
+  const receivedPhoneStates: RemotePlaybackSnapshot[] = []
+
+  const mockYt = {
+    search: async (q: string) => ({
+      tracks: [{ videoId: 'dQw4w9WgXcQ', title: `Hit for ${q}`, artists: [{ name: 'Artist' }] }],
+      videos: [],
+      albums: [],
+      artists: [],
+      playlists: []
+    })
+  } as unknown as YtApi
+
+  const remote = new RemoteServer({
+    storage: {
+      read: async () => stored,
+      write: async (data) => {
+        stored = data
+      }
+    },
+    getYt: () => mockYt,
+    getCookies: async () => [{ name: 'SAPISID', value: 'cookie-val', domain: '.youtube.com' }],
+    lookupLyrics: async () => ({ plain: 'La la la' }),
+    lookupShare: async () => ({ host: 'open.spotify.com', path: '/track/1' }),
+    onInfo: () => undefined,
+    onCommand: (_id, _name, cmd) => receivedCommands.push(cmd),
+    onTarget: (target, _name, handoff) => receivedTargets.push({ target, handoff }),
+    onPhonePlayback: (_id, state) => receivedPhoneStates.push(state),
+    onSyncPrompt: () => undefined
+  })
+
+  await remote.init()
+  const info = remote.info()
+  assert.ok(info.port >= 8810)
+  const base = `http://127.0.0.1:${info.port}`
+
+  try {
+    // 1. Ping & prove pairing PIN
+    const ping = (await fetch(`${base}/api/ping`).then((r) => r.json())) as { app: string; nonce: string }
+    assert.equal(ping.app, 'modern-music')
+
+    const cnonce = 'client-nonce-1'
+    const prove = (await fetch(`${base}/api/pair/prove`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nonce: ping.nonce, cnonce })
+    }).then((r) => r.json())) as { smac: string }
+    assert.equal(prove.smac, hmac('654321', `${ping.nonce}.${cnonce}`))
+
+    // Wrong PIN should be rejected
+    const badConfirm = await fetch(`${base}/api/pair/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nonce: ping.nonce,
+        cnonce,
+        cmac: hmac('000000', `${cnonce}.${ping.nonce}`),
+        deviceId: 'phone-1',
+        deviceName: 'Pixel 10a',
+        platform: 'android'
+      })
+    })
+    assert.equal(badConfirm.status, 401)
+
+    // Correct PIN pairs device and issues bearer token
+    const goodConfirm = (await fetch(`${base}/api/pair/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nonce: ping.nonce,
+        cnonce,
+        cmac: hmac('654321', `${cnonce}.${ping.nonce}`),
+        deviceId: 'phone-1',
+        deviceName: 'Pixel 10a',
+        platform: 'android'
+      })
+    }).then((r) => r.json())) as { ok: boolean; token: string }
+    assert.equal(goodConfirm.ok, true)
+    assert.ok(goodConfirm.token.length > 20)
+
+    // 2. Unauthenticated REST rejected, authenticated REST works
+    const unauth = await fetch(`${base}/api/yt/search?q=synthwave`)
+    assert.equal(unauth.status, 401)
+
+    const search = (await fetch(`${base}/api/yt/search?q=synthwave`, {
+      headers: { Authorization: `Bearer ${goodConfirm.token}`, 'X-Device-Id': 'phone-1' }
+    }).then((r) => r.json())) as { tracks: Array<{ title: string }> }
+    assert.equal(search.tracks[0].title, 'Hit for synthwave')
+
+    const cookiesRes = (await fetch(`${base}/api/session-cookies`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${goodConfirm.token}`, 'X-Device-Id': 'phone-1' }
+    }).then((r) => r.json())) as { ok: boolean; cookies: Array<{ name: string }> }
+    assert.equal(cookiesRes.ok, true)
+    assert.equal(cookiesRes.cookies[0].name, 'SAPISID')
+
+    // 3. WebSocket two-way remote control & playback handoff
+    const ws = await openTestWs(info.port, 'phone-1', goodConfirm.token)
+    const hello = await ws.nextJson()
+    assert.equal(hello.type, 'hello')
+    assert.equal(hello.activeTarget, 'desktop')
+
+    // Phone controls Desktop
+    ws.sendJson({ type: 'desktop_command', command: { type: 'seek', time: 42 } })
+    await new Promise((r) => setTimeout(r, 30))
+    assert.deepEqual(receivedCommands[0], { type: 'seek', time: 42 })
+
+    // Desktop switches output to Phone (with handoff snapshot)
+    const handoff: RemotePlaybackSnapshot = {
+      status: 'playing',
+      queue: [{ uid: 'q1', track: { videoId: 'dQw4w9WgXcQ', title: 'Track 1', artists: [{ name: 'Artist' }] } }],
+      index: 0,
+      time: 12,
+      duration: 180,
+      loaded: 0.5,
+      volume: 80,
+      muted: false,
+      shuffle: false,
+      repeat: 'off',
+      autoplay: true,
+      rate: 1,
+      ad: false,
+      sleepUntil: null,
+      sleepTrackEnd: false,
+      updatedAt: Date.now()
+    }
+    remote.selectTarget('phone-1', handoff)
+    const targetMsg = await ws.nextJson()
+    assert.equal(targetMsg.type, 'target_changed')
+    assert.equal(targetMsg.activeTarget, 'phone-1')
+    assert.equal((targetMsg.handoff as RemotePlaybackSnapshot).time, 12)
+
+    // Desktop sends playback command to Phone
+    remote.sendCommandToDevice('phone-1', { type: 'pause' })
+    const cmdMsg = await ws.nextJson()
+    assert.equal(cmdMsg.type, 'phone_command')
+    assert.deepEqual(cmdMsg.command, { type: 'pause' })
+
+    // Phone reports state back to Desktop
+    ws.sendJson({ type: 'phone_state', state: { ...handoff, status: 'paused', time: 18 } })
+    await new Promise((r) => setTimeout(r, 30))
+    assert.equal(receivedPhoneStates.at(-1)?.status, 'paused')
+    assert.equal(receivedPhoneStates.at(-1)?.time, 18)
+
+    // Phone hands playback back to Desktop
+    ws.sendJson({ type: 'request_target', target: 'desktop', handoff: { ...handoff, time: 22 } })
+    const backMsg = await ws.nextJson()
+    assert.equal(backMsg.type, 'target_changed')
+    assert.equal(backMsg.activeTarget, 'desktop')
+    assert.equal(receivedTargets.at(-1)?.target, 'desktop')
+    assert.equal(receivedCommands.at(-1)?.type, 'loadSnapshot')
+
+    ws.close()
+  } finally {
+    remote.stop()
+  }
+})
+
+test('RemotePeerClient pairs desktop-to-desktop, controls host, proxies YtApi, and handles handoff', async () => {
+  let hostStore: unknown = {
+    enabled: true,
+    serverId: 'hostpc001',
+    code: '246810',
+    allowSessionSync: true,
+    devices: []
+  }
+  let clientStore: unknown = {
+    deviceId: 'surface-1',
+    deviceName: 'Surface Pro',
+    pairedHosts: []
+  }
+
+  const hostCommands: RemoteCommand[] = []
+  const clientCommands: RemoteCommand[] = []
+  const clientTargets: Array<{ activeTarget: string; handoff: RemotePlaybackSnapshot | null }> = []
+
+  const mockYt = {
+    home: async () => ({ chips: [{ title: 'Focus', params: 'p1' }], shelves: [] }),
+    libraryPlaylists: async () => [{ id: 'PL99', title: 'Host Chill' }]
+  } as unknown as YtApi
+
+  const hostServer = new RemoteServer({
+    storage: { read: async () => hostStore, write: async (d) => { hostStore = d } },
+    getYt: () => mockYt,
+    getCookies: async () => [{ name: 'SAPISID', value: 'host-cookie', domain: '.youtube.com' }],
+    lookupLyrics: async () => null,
+    lookupShare: async () => ({ host: 'music.youtube.com', path: '/watch' }),
+    onInfo: () => undefined,
+    onCommand: (_id, _name, cmd) => hostCommands.push(cmd),
+    onTarget: () => undefined,
+    onPhonePlayback: () => undefined,
+    onSyncPrompt: () => undefined
+  })
+
+  await hostServer.init()
+  const info = hostServer.info()
+
+  const client = new RemotePeerClient({
+    storage: { read: async () => clientStore, write: async (d) => { clientStore = d } },
+    getOwnServerId: () => 'different-self-id',
+    applyCookies: async (cookies) => cookies.length,
+    onState: () => undefined,
+    onCommand: (_id, _name, cmd) => clientCommands.push(cmd),
+    onTarget: (activeTarget, handoff) => clientTargets.push({ activeTarget, handoff })
+  })
+
+  try {
+    await client.init({ mdns: false })
+    const uri = `modernmusic://remote?hosts=127.0.0.1&port=${info.port}&code=246810&id=${info.serverId}&name=Main+PC`
+    const parsed = parseRemotePairUri(uri)
+    assert.equal(parsed?.port, info.port)
+
+    const st = await client.pairUri(uri)
+    assert.equal(st.status, 'connected')
+    assert.equal(st.controlMode, 'remote')
+
+    // Host sees the paired Surface as a 'desktop' device
+    assert.equal(hostServer.info().devices.find((d) => d.id === 'surface-1')?.platform, 'desktop')
+
+    // Surface controls Host playback
+    client.sendCommand({ type: 'next' })
+    await new Promise((r) => setTimeout(r, 40))
+    assert.deepEqual(hostCommands[0], { type: 'next' })
+
+    // Surface proxies YtApi & session import from Host
+    const home = (await client.ytProxy('home', [])) as { chips: Array<{ title: string }> }
+    assert.equal(home.chips[0].title, 'Focus')
+    const cookiesApplied = await client.importSession()
+    assert.equal(cookiesApplied, 1)
+
+    // Host switches active target to Surface with queue handoff & sends command to Surface
+    const handoff: RemotePlaybackSnapshot = {
+      status: 'playing',
+      queue: [{ uid: 'x1', track: { videoId: 'fJ9rUzIMcZQ', title: 'Bohemian Rhapsody', artists: [{ name: 'Queen' }] } }],
+      index: 0,
+      time: 33,
+      duration: 354,
+      loaded: 0.2,
+      volume: 70,
+      muted: false,
+      shuffle: false,
+      repeat: 'off',
+      autoplay: true,
+      rate: 1,
+      ad: false,
+      sleepUntil: null,
+      sleepTrackEnd: false,
+      updatedAt: Date.now()
+    }
+    hostServer.selectTarget('surface-1', handoff)
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(clientTargets.at(-1)?.activeTarget, 'surface-1')
+    assert.equal(clientTargets.at(-1)?.handoff?.time, 33)
+    assert.equal(client.state().controlMode, 'local')
+
+    hostServer.sendCommandToDevice('surface-1', { type: 'volume', volume: 55 })
+    await new Promise((r) => setTimeout(r, 40))
+    assert.deepEqual(clientCommands.at(-1), { type: 'volume', volume: 55 })
+  } finally {
+    client.stop()
+    hostServer.stop()
+  }
+})

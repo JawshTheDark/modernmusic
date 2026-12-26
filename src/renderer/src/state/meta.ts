@@ -63,6 +63,8 @@ interface MetaState {
   hidden: string[]
   /** every play, oldest first. The newest PLAY_LOG_MAX are kept. */
   plays: Play[]
+  /** videoId -> primary genre label (user-assigned or catalog lookup) */
+  genres: Record<string, string>
 }
 
 /** One play: the song, when, and where the record came from when not from this app —
@@ -72,7 +74,7 @@ export type Play = [videoId: string, time: number, source?: 't' | 'y']
 
 const PLAY_LOG_MAX = 300000
 
-const initial: MetaState = { folders: [], placement: {}, tags: [], trackTags: {}, smart: [], stats: {}, known: {}, hidden: [], plays: [] }
+const initial: MetaState = { folders: [], placement: {}, tags: [], trackTags: {}, smart: [], stats: {}, known: {}, hidden: [], plays: [], genres: {} }
 
 export const useMeta = create<MetaState>(() => initial)
 const set = useMeta.setState
@@ -255,4 +257,22 @@ export function hidePlaylist(id: string): void {
 
 export function unhidePlaylist(id: string): void {
   set({ hidden: get().hidden.filter((x) => x !== id) })
+}
+
+// ---- genres ----
+
+export function setGenre(tracks: Track[], genre: string | null): void {
+  remember(tracks)
+  const clean = genre?.trim().slice(0, 48) ?? ''
+  const genres = { ...get().genres }
+  for (const t of tracks) {
+    if (clean) genres[t.videoId] = clean
+    else delete genres[t.videoId]
+  }
+  set({ genres })
+}
+
+export function mergeGenres(patch: Record<string, string>): void {
+  if (Object.keys(patch).length === 0) return
+  set({ genres: { ...get().genres, ...patch } })
 }

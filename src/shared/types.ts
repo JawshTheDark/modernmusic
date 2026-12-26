@@ -197,6 +197,13 @@ export type AppEvent =
   | { type: 'together'; event: TogetherEvent }
   /** something the main process needs to tell the user */
   | { type: 'notice'; text: string }
+  | { type: 'remote-info'; info: RemoteInfo }
+  | { type: 'remote-command'; deviceId: string; deviceName: string; command: RemoteCommand }
+  | { type: 'remote-target'; target: 'desktop' | string; deviceName?: string; handoff?: boolean }
+  | { type: 'remote-playback'; deviceId: string; state: RemotePlaybackSnapshot }
+  | { type: 'remote-sync-prompt'; deviceId: string; deviceName: string }
+  | { type: 'peer-state'; state: RemoteClientState }
+  | { type: 'peer-target'; activeTarget: 'desktop' | string; handoff: RemotePlaybackSnapshot | null }
 
 /** What is playing right now, as the interface tells the main process (for the mini player,
  *  Discord, notifications, scrobbling and the taskbar buttons). */
@@ -238,6 +245,8 @@ export interface Prefs {
   relay: string
   /** whether guests may pause, skip and seek for everyone */
   guestsControl: boolean
+  /** experimental library-wide Song List view ignoring playlist boundaries */
+  experimentalSongs: boolean
 }
 
 export type DiscordState = 'off' | 'needs-id' | 'bad-id' | 'no-discord' | 'connected'
@@ -396,7 +405,153 @@ export interface SharedLinkInfo {
   type?: string
 }
 
-export type StoreName = 'meta' | 'library' | 'session' | 'link' | 'plays'
+export type StoreName = 'meta' | 'library' | 'session' | 'link' | 'plays' | 'remote' | 'peers'
+
+// ---------- Phone App & Two-Way Remote Control ----------
+
+export type RemoteStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'buffering'
+export type RemoteRepeat = 'off' | 'all' | 'one'
+
+export interface RemoteQueueItem {
+  uid: string
+  track: Track
+  auto?: boolean
+}
+
+export interface RemotePlaybackSnapshot {
+  status: RemoteStatus
+  queue: RemoteQueueItem[]
+  index: number
+  time: number
+  duration: number
+  loaded: number
+  volume: number
+  muted: boolean
+  shuffle: boolean
+  repeat: RemoteRepeat
+  autoplay: boolean
+  rate: number
+  ad: boolean
+  sleepUntil: number | null
+  sleepTrackEnd: boolean
+  updatedAt: number
+}
+
+export interface RemoteDevice {
+  id: string
+  name: string
+  platform: 'android' | 'desktop' | 'unknown'
+  connected: boolean
+  pairedAt: number
+  lastSeen: number
+  playback?: RemotePlaybackSnapshot
+}
+
+export interface DiscoveredHost {
+  serviceName: string
+  serverId?: string
+  displayName: string
+  host: string
+  port: number
+}
+
+export interface PairedHost {
+  serverId: string
+  serverName: string
+  hosts: string[]
+  port: number
+  token: string
+  lastConnectedAt: number
+}
+
+export type RemotePeerStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
+
+export interface RemoteClientState {
+  deviceId: string
+  deviceName: string
+  discovered: DiscoveredHost[]
+  saved: PairedHost[]
+  connectedServerId: string | null
+  connectedServerName: string | null
+  status: RemotePeerStatus
+  controlMode: 'local' | 'remote'
+  hostPlayback: RemotePlaybackSnapshot | null
+  hostLibrary: RemoteLibrarySnapshot | null
+  hostMeta: RemoteMetaSnapshot | null
+  hostActiveTarget: 'desktop' | string
+  error: string | null
+}
+
+export interface RemoteInfo {
+  enabled: boolean
+  port: number
+  serverId: string
+  serverName: string
+  addresses: string[]
+  code: string
+  qrPayload: string
+  devices: RemoteDevice[]
+  activeTarget: 'desktop' | string
+  allowSessionSync: boolean
+}
+
+export type RemoteCommand =
+  | { type: 'toggle' }
+  | { type: 'play' }
+  | { type: 'pause' }
+  | { type: 'next' }
+  | { type: 'prev' }
+  | { type: 'seek'; time: number }
+  | { type: 'volume'; volume: number }
+  | { type: 'mute'; muted?: boolean }
+  | { type: 'shuffle' }
+  | { type: 'repeat' }
+  | { type: 'autoplay' }
+  | { type: 'rate'; rate: number }
+  | { type: 'sleep'; spec: number | 'track' | null }
+  | { type: 'jump'; uid?: string; index?: number }
+  | { type: 'playTracks'; tracks: Track[]; startIndex?: number; shuffle?: boolean }
+  | { type: 'playNext'; tracks: Track[] }
+  | { type: 'addToQueue'; tracks: Track[] }
+  | { type: 'playNow'; tracks: Track[] }
+  | { type: 'removeFromQueue'; uids: string[] }
+  | { type: 'moveInQueue'; uids: string[]; beforeUid: string | null }
+  | { type: 'clearUpcoming' }
+  | { type: 'clearQueue' }
+  | { type: 'startMix'; seeds: Track[]; append?: boolean }
+  | { type: 'playCard'; card: Card; mode: 'play' | 'shuffle' | 'next' | 'queue' }
+  | { type: 'setLiked'; track: Track; liked: boolean }
+  | { type: 'setDisliked'; track: Track; disliked: boolean }
+  | { type: 'loadSnapshot'; snapshot: RemotePlaybackSnapshot; autoplay?: boolean }
+
+export interface RemoteLibrarySnapshot {
+  account: Account | null
+  playlists: PlaylistSummary[]
+  details: Record<string, PlaylistDetail>
+  liked: string[]
+  disliked: string[]
+}
+
+export interface RemoteMetaSnapshot {
+  folders: Array<{ id: string; name: string; open: boolean }>
+  placement: Record<string, string>
+  tags: Array<{ id: string; name: string; color: string }>
+  trackTags: Record<string, string[]>
+  smart: Array<{
+    id: string
+    name: string
+    match: 'all' | 'any'
+    rules: Array<{ id: string; field: string; op: string; value: string }>
+    sort: string
+    desc: boolean
+    limit: number
+    linkedId?: string
+  }>
+  stats: Record<string, { plays: number; last: number }>
+  known: Record<string, Track>
+  hidden: string[]
+  genres?: Record<string, string>
+}
 
 /** What the preload script exposes on `window.api`. */
 export interface Bridge {
@@ -415,6 +570,8 @@ export interface Bridge {
   info(): Promise<AppInfo>
   /** looks the song's lyrics up on LRCLIB (an open lyrics database) by title, artist, album and length */
   lyrics(song: { title: string; artist: string; album?: string; duration?: number }): Promise<Lyrics | null>
+  /** looks up a song's primary genre via public catalog metadata */
+  genre(song: { title: string; artist: string }): Promise<string | null>
   /** lets the user pick a Takeout watch-history.json and reads the YouTube Music plays out of it; null if they cancel */
   takeout(): Promise<TakeoutImport | null>
   /** asks GitHub for the latest release and compares it with this copy */
@@ -439,6 +596,30 @@ export interface Bridge {
     join(invite: string): Promise<TogetherRoom>
     leave(): Promise<void>
     send(message: unknown): Promise<void>
+  }
+  remote: {
+    info(): Promise<RemoteInfo>
+    setEnabled(enabled: boolean): Promise<RemoteInfo>
+    newCode(): Promise<RemoteInfo>
+    setAllowSessionSync(allow: boolean): Promise<RemoteInfo>
+    unpair(deviceId: string): Promise<RemoteInfo>
+    selectTarget(target: 'desktop' | string, handoffSnapshot?: RemotePlaybackSnapshot): Promise<RemoteInfo>
+    sendCommand(deviceId: string, command: RemoteCommand): Promise<void>
+    pushState(state: RemotePlaybackSnapshot): void
+    pushLibrary(snapshot: RemoteLibrarySnapshot): void
+    pushMeta(snapshot: RemoteMetaSnapshot): void
+    respondSessionSync(deviceId: string, allow: boolean): Promise<void>
+    peerState(): Promise<RemoteClientState>
+    peerDiscover(): Promise<DiscoveredHost[]>
+    peerPair(input: { hosts: string[]; port: number; code: string; serverId?: string; serverName?: string }): Promise<RemoteClientState>
+    peerPairUri(uri: string): Promise<RemoteClientState>
+    peerConnect(serverId: string): Promise<RemoteClientState>
+    peerDisconnect(): Promise<RemoteClientState>
+    peerForget(serverId: string): Promise<RemoteClientState>
+    peerControl(mode: 'local' | 'remote', transfer?: boolean, handoffSnapshot?: RemotePlaybackSnapshot): Promise<RemoteClientState>
+    peerCommand(command: RemoteCommand): Promise<void>
+    peerPushPlayback(snapshot: RemotePlaybackSnapshot): void
+    peerImportSession(): Promise<number>
   }
   openExternal(url: string): Promise<void>
   /** the link waiting to be opened (from the browser extension, a modernmusic:// link or the

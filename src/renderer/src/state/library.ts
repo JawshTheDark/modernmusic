@@ -2,7 +2,7 @@
 // here is sent to the account straight away, and the local copy is only a cache of it.
 
 import { create } from 'zustand'
-import type { Account, PlaylistDetail, PlaylistSummary, Track } from '../../../shared/types'
+import type { Account, PlaylistDetail, PlaylistSummary, RemoteLibrarySnapshot, Track } from '../../../shared/types'
 import { errText, yt } from '../lib/api'
 import { debounce, lisPositions, plural } from '../lib/util'
 import { askChoice, askConfirm } from '../components/Dialogs'
@@ -105,6 +105,22 @@ export function continueWithoutPremium(): void {
  *  falls back to YouTube's ad-supported stream, and there is no personal library). */
 export function browseSignedOut(): void {
   set({ phase: 'ready' })
+}
+
+/** Populates library view state from a paired remote host desktop without marking this copy
+ *  as locally signed in (used when e.g. a Surface controls or browses a main PC over Wi-Fi). */
+export function applyRemoteHostLibrary(lib: RemoteLibrarySnapshot): void {
+  const liked: Record<string, true> = {}
+  for (const id of lib.liked) liked[id] = true
+  const disliked: Record<string, true> = {}
+  for (const id of lib.disliked) disliked[id] = true
+  set({
+    phase: 'ready',
+    playlists: lib.playlists,
+    details: lib.details,
+    liked,
+    disliked
+  })
 }
 
 /** Show the browser-link screen (from the account menu). */

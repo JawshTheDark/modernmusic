@@ -2,11 +2,12 @@
 // actions, or fall through to a YouTube search — all from the keyboard.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, AudioLines, BarChart3, Download, FolderPlus, History, Home, Library, Link2, ListMusic, Play, Plus, Repeat, Search, Shuffle, SkipBack, SkipForward, Sparkles, Upload, Settings, Keyboard, PictureInPicture2, Undo2, Users } from 'lucide-react'
+import { ArrowLeftRight, AudioLines, BarChart3, Download, FolderPlus, History, Home, Library, Link2, ListMusic, Play, Plus, Repeat, Search, Shuffle, SkipBack, SkipForward, Smartphone, Sparkles, Upload, Settings, Keyboard, PictureInPicture2, Undo2, Users } from 'lucide-react'
 import { newPlaylistFrom } from '../lib/actions'
 import { exportBackup, importBackup } from '../lib/backup'
 import { isMusicLink, openSharedLink } from '../lib/share'
 import { openCompare } from './PlaylistCompare'
+import { openConnect } from './ConnectDialog'
 import { openSpotify, openTransfer } from './Spotify'
 import { cx, scrollWithin } from '../lib/util'
 import { LIKED, useLibrary } from '../state/library'
@@ -51,6 +52,7 @@ export function CommandPalette(): ReactNode {
     const base: Command[] = [
       { id: 'home', title: 'Go to Home', icon: <Home size={16} />, run: go({ name: 'home' }) },
       { id: 'library', title: 'Go to Library', icon: <Library size={16} />, run: go({ name: 'library' }) },
+      { id: 'songs', title: 'Go to Song list', hint: 'experimental · all songs', icon: <ListMusic size={16} />, run: go({ name: 'songs' }) },
       { id: 'recent', title: 'Go to Recently played', icon: <History size={16} />, run: go({ name: 'recent' }) },
       { id: 'stats', title: 'Go to Listening stats', icon: <BarChart3 size={16} />, run: go({ name: 'stats' }) },
       { id: 'playpause', title: 'Play / Pause', icon: <Play size={16} />, run: act(toggle) },
@@ -61,6 +63,7 @@ export function CommandPalette(): ReactNode {
       { id: 'queue', title: 'Toggle the queue', icon: <ListMusic size={16} />, run: act(toggleQueue) },
       { id: 'visual', title: 'Open visualizer', icon: <AudioLines size={16} />, run: act(openVisual) },
       { id: 'mini', title: 'Mini player', icon: <PictureInPicture2 size={16} />, run: act(() => void window.api.mini('open')) },
+      { id: 'connect', title: 'Connect phone, tablet or another PC…', icon: <Smartphone size={16} />, run: act(openConnect) },
       { id: 'together', title: 'Listen together…', icon: <Users size={16} />, run: act(() => openTogether()) },
       { id: 'lastqueue', title: 'Bring back the last queue', icon: <Undo2 size={16} />, run: act(() => restoreQueue()) },
       { id: 'newpl', title: 'New playlist…', icon: <Plus size={16} />, run: act(() => void newPlaylistFrom([])) },

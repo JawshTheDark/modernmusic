@@ -13,6 +13,8 @@ import { deletePlaylists, findEmptyPlaylists, mergePlaylists, sameNameGroups } f
 import { artistNames, cx, plural } from '../lib/util'
 import { LIKED, useLibrary } from '../state/library'
 import { useMeta } from '../state/meta'
+import { usePrefs } from '../state/prefs'
+import { useRemote } from '../state/remote'
 import { navigate, openMenu, openMenuAt, toast } from '../state/ui'
 import { openSmartEditor } from './Local'
 import { LibraryMatches } from './Tools'
@@ -177,8 +179,10 @@ export function LibraryView(): ReactNode {
   const playlists = useLibrary((s) => s.playlists)
   const details = useLibrary((s) => s.details)
   const signedIn = useLibrary((s) => !!s.account?.signedIn)
+  const canUseLibrary = signedIn || useRemote((s) => s.peer?.status === 'connected')
   const smart = useMeta((s) => s.smart)
   const hidden = useMeta((s) => s.hidden)
+  const experimentalSongs = usePrefs((s) => s.experimentalSongs)
   const [filter, setFilter] = useState('')
   const q = filter.trim().toLowerCase()
   const hiddenSet = new Set(hidden)
@@ -279,6 +283,11 @@ export function LibraryView(): ReactNode {
         <button className="btn" onClick={openCompare}>
           <ArrowLeftRight size={15} /> Compare
         </button>
+        {experimentalSongs && (
+          <button className="btn" onClick={() => navigate({ name: 'songs' })}>
+            <ListMusic size={15} /> Song list
+          </button>
+        )}
         <button className={cx('btn', choosing && 'on')} disabled={!signedIn || choosable.length === 0} title={`Choose several playlists (or ${window.api.platform === 'darwin' ? 'Cmd' : 'Ctrl'}-click one)`} onClick={() => (choosing ? stopChoosing() : setChoosing(true))}>
           <ListChecks size={15} /> {choosing ? 'Done' : 'Select'}
         </button>
@@ -322,7 +331,7 @@ export function LibraryView(): ReactNode {
         <h2>Playlists</h2>
         {shownPlaylists.length === 0 ? (
           <div className="empty">
-            <ListMusic size={22} /> {signedIn ? (q ? 'No playlists match.' : 'Your YouTube Music playlists will appear here.') : 'Sign in to see your playlists.'}
+            <ListMusic size={22} /> {canUseLibrary ? (q ? 'No playlists match.' : 'Your YouTube Music playlists will appear here.') : 'Sign in to see your playlists.'}
           </div>
         ) : (
           <div className="grid">
