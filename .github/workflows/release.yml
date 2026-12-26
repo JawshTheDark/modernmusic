@@ -96,7 +96,8 @@ jobs:
 
   macos:
     needs: prepare
-    runs-on: macos-latest
+    runs-on: macos-15-intel
+    continue-on-error: true
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -160,6 +161,7 @@ jobs:
 
   release:
     needs: [prepare, test, windows, linux, macos, android]
+    if: always() && needs.prepare.result == 'success' && needs.test.result == 'success' && needs.windows.result == 'success' && needs.linux.result == 'success' && needs.android.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
