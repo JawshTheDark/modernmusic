@@ -49,9 +49,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - name: Run main process tests
-        run: |
-          node -e "const fs=require('fs');fs.writeFileSync('/tmp/ts-hook.mjs',\"import { existsSync } from 'node:fs'; import { fileURLToPath } from 'node:url'; export async function resolve(s, c, n) { if ((s.startsWith('./') || s.startsWith('../')) && !s.endsWith('.ts') && !s.endsWith('.js') && c.parentURL) { const u = new URL(s + '.ts', c.parentURL); if (existsSync(fileURLToPath(u))) return { url: u.href, shortCircuit: true }; } return n(s, c); }\");"
-          node --import file:///tmp/ts-hook.mjs --experimental-transform-types --test src/main/remote.test.ts src/main/genre.test.ts
+        run: node --import "file://${{ github.workspace }}/.github/ts-hook.mjs" --experimental-transform-types --test src/main/remote.test.ts src/main/genre.test.ts
 
   windows:
     needs: prepare
@@ -119,6 +117,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -128,7 +128,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          SDKMGR=$(command -v sdkmanager || ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -n1)
+          yes | "$SDKMGR" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
       - name: Configure optional release keystore
         run: |
           if [[ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]]; then
