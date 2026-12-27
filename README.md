@@ -4,9 +4,9 @@
 
 # Modern Music
 
-**A desktop player for YouTube Music Premium, with the playlist tools YouTube Music never built.**
+**A multi-device YouTube Music player & ecosystem for Windows, macOS, Linux, and Android—with the queue, library, visualizer, and LAN handoff tools YouTube Music never built.**
 
-Windows · macOS · Linux · Chrome, Edge, Brave and Firefox
+Desktop (Electron + React) · Companion Android App (Kotlin + Jetpack Compose) · Browser Link Extensions (Chrome, Edge, Brave, Firefox)
 
 [**Download the latest release**](https://github.com/JawshTheDark/modernmusic/releases/latest)
 
@@ -14,301 +14,238 @@ Windows · macOS · Linux · Chrome, Edge, Brave and Firefox
 
 ---
 
-Modern Music plays through YouTube's own player, signed in as you. With Premium that means no
-ads, and every playlist change is written straight to your YouTube account. On top of that it
-adds a real queue, folders, tags, smart playlists, bulk editing, visualizers, and sharing that
-works with friends who use Spotify or Apple Music.
+Modern Music runs playback through YouTube's official signed-in player across desktop and Android. With **YouTube Music Premium**, playback is ad-free and every playlist edit, like, and history entry syncs directly with your Google account—while adding a real queue, folders, color tags, smart playlists, an experimental cross-playlist **Song List**, audio visualizers, Discord/Last.fm/ListenBrainz scrobbling, and seamless Wi-Fi handoff between your desktop PC, laptop/Surface, and Android phone or tablet.
 
 > [!NOTE]
-> Built for **YouTube Music Premium**. The app does nothing about ads, so on a free account
-> YouTube plays them between songs. This project is not affiliated with Google, YouTube or
-> Spotify.
+> Designed for **YouTube Music Premium**. The app never blocks or strips ads and never rips or downloads audio streams; free accounts play standard YouTube ads between tracks. This project is not affiliated with Google, YouTube, Spotify, or Discord.
 
 ## Contents
 
 - [Features](#features)
+- [Multi-Device & LAN Ecosystem](#multi-device--lan-ecosystem)
+- [Android Companion App](#android-companion-app)
 - [Install](#install)
-- [Connect your account](#connect-your-account)
-- [Opening music links in the app](#opening-music-links-in-the-app)
-- [Listen together](#listen-together)
-- [Android app & remote control](#android-app--remote-control)
-- [Discord, Last.fm and ListenBrainz](#discord-lastfm-and-listenbrainz)
-- [Spotify (optional)](#spotify-optional)
-- [Firefox](#firefox)
-- [Mac notes](#mac-notes)
-- [Linux notes](#linux-notes)
-- [Build it yourself](#build-it-yourself)
-- [How it works](#how-it-works)
+- [Connect Your Account](#connect-your-account)
+- [Opening Music Links in the App](#opening-music-links-in-the-app)
+- [Listen Together](#listen-together)
+- [Discord, Last.fm & ListenBrainz](#discord-lastfm--listenbrainz)
+- [Spotify (Optional)](#spotify-optional)
+- [Keyboard Shortcuts](#keyboard-shortcuts)
+- [Firefox, macOS & Linux Notes](#firefox-macos--linux-notes)
+- [Build From Source](#build-from-source)
+- [Project Structure](#project-structure)
+
+---
 
 ## Features
 
-| | |
+| Area | What it adds |
 |---|---|
-| **Home** | YouTube Music's own home page: mood buttons, Listen again, recommendations, new releases and the rest of its rows. |
-| **Queue** | Play next, add to queue, drag to reorder, save the queue as a playlist. Paste or drag a link in and it joins the queue. Autoplay radio keeps it going. |
-| **Playlists** | Create, rename, delete, drag to reorder, remove duplicates, multi-select. Every edit lands on YouTube. |
-| **Tidy up** | Select several playlists to delete or merge. Merge playlists that share a name (every song kept once), or delete the empty ones. Each playlist is re-read from YouTube first and the confirmation lists what it holds. |
-| **Find anything** | Search covers your own playlists and says which ones hold each song. See every song that sits in more than one playlist, and swap songs YouTube has pulled for their closest replacement. |
-| **Sort and filter** | Any playlist by title, artist, album, length, most played or recently played; show only liked, never-played or unavailable songs. Nothing changes on YouTube unless you save the order. |
-| **History** | Every play with its day and time, searchable, with a date picker. Import the rest from YouTube Music's own history, or your whole account's record from a Google Takeout file. |
-| **Folders, tags, smart playlists** | Group playlists into folders, label songs with tags, and build playlists from rules (artist, tag, play count, last played, length…) that can be published to YouTube. |
-| **Mixes** | Start a radio-style mix from a song, a selection, a playlist, an album or an artist. |
-| **Likes** | Heart and thumbs-down, both sent to YouTube. |
-| **Lyrics** | Synced lyrics that follow the song, in a side panel or over the visualizer; click a line to jump to it. From [LRCLIB](https://lrclib.net), an open lyrics database. |
-| **Crossfade and gapless** | Fade one song into the next over 3 to 12 seconds, or run them together with no pause. A second hidden player starts the next song while the current one finishes. |
-| **Volume by mouse wheel** | Scroll anywhere on the player bar, or on the visualizer. Scroll on the seek bar to move through the song. |
-| **Mini player** | A small window that stays on top, with the picture, controls and the line being sung. |
-| **Listen together** | Hear the same song at the same moment as your friends, from one shared queue. [How it works](#listen-together). |
-| **Android app & remote** | Native Android APK (`android/`) with full mobile YouTube Music playback and two-way Wi-Fi remote control between phone and desktop. |
-| **Discord status** | Optional: "Listening to…" on your profile, with the song's picture and progress. |
-| **Scrobbling** | Optional: Last.fm and ListenBrainz. Listens made offline are sent later. |
-| **Skip what isn't music** | Optional: jumps over the talking and skits in music videos, as marked by volunteers at [SponsorBlock](https://sponsor.ajay.app). |
-| **Bring back the last queue** | Replaced or cleared it by accident? Ctrl+Z. |
-| **Volume levelling** | Every song at the same loudness, using the loudness figure YouTube publishes for each one. |
-| **Visualizer** | Eight styles, from bars and a spectrogram to Windows Media Player style tunnels. It hears only this app's audio, never the rest of your system. |
-| **Sharing** | Copy a song.link, Spotify or YouTube Music link. Paste a link a friend sent (Spotify, Apple Music, song.link, Tidal, Deezer, SoundCloud, Bandcamp, YouTube) and the app finds the song. |
-| **Links open in the app** | Click a YouTube Music or song.link link anywhere and it plays here instead of in a browser tab. |
-| **Spotify** | Optional: exact Spotify links, and copying playlists between Spotify and YouTube Music in either direction. |
-| **Extras** | Command palette (Ctrl+K), keyboard shortcuts (press `?`), listening stats, playback speed, sleep timer, media keys, taskbar and tray controls, song-change notifications, starting with the computer, backup and restore, and one-click updates. |
+| **Home & Explore** | YouTube Music's own Home feed with mood chips, *Listen again*, recommendations, and new releases. |
+| **Real Queue** | Play Next, Add to Queue, drag-and-drop reorder, save queue as a playlist, clear upcoming, `Ctrl+Z` queue undo, autoplay radio, and drag/paste link queueing. |
+| **Playlist Power Tools** | Create, rename, edit, delete, reorder, remove duplicates, multi-select editing, and **Tidy up** (merge playlists with matching names or prune empty ones after verification). |
+| **Search & Replacements** | Searches across YouTube Music and your own playlists (showing which playlists hold each track), detects overlap across playlists, and swaps pulled/unavailable tracks for their closest replacement. |
+| **Experimental Song List** | Enable **Settings → Experimental → Song list view** on desktop (or open **Library → Song List** on Android) to flatten all selected playlists and history into one sortable song catalog. Filter or group by **Genre, Artist, Tag, Album, Source Playlist**, **Unheard gems** (`0` plays), **Liked**, or **Audio only**; launch a multi-seed **Mix** straight from the current view; and populate genres automatically in idle background or on demand. |
+| **Folders, Tags & Smart Playlists** | Organize playlists into folders, label tracks with custom color tags, and build dynamic rules-based **Smart Playlists** (artist, tag, genre, play count, last played, duration, liked…) publishable to YouTube. |
+| **Listening History & Takeout** | Searchable timestamped play history with date picker, live scrobble log, YouTube Music history sync, and full Google Takeout `watch-history.json` import. |
+| **Lyrics** | Time-synced scrolling lyrics powered by [LRCLIB](https://lrclib.net) in the side panel, mini player, visualizer overlay, and Android **Lyrics** tab—click any line to seek. |
+| **Crossfade, Gapless & Levelling** | Dual-deck playback for smooth 3–12s crossfades or zero-gap transitions, plus per-track loudness normalization using YouTube's published loudness metadata. |
+| **8 Visualizers** | Real-time reactive visualizers (*Bars, Wave, Ring, Spectrogram,* and classic tunnel effects) driven by isolated per-app audio capture on Windows and Linux (and animated motion on macOS), with live FFT streaming over Wi-Fi. |
+| **SponsorBlock Integration** | Optional skipping of non-music segments (intros, talking, skits) in music videos using community segments from [SponsorBlock](https://sponsor.ajay.app), including while controlling a paired device. |
+| **Mini Player** | Always-on-top compact window with artwork, live synced lyric line, scroll-wheel volume/seek controls, and an active output target switcher pill. |
+| **Sharing & Link Resolution** | Share Chrome/Spotify/YouTube/song.link URLs; paste links from Spotify, Apple Music, song.link, Tidal, Deezer, SoundCloud, or Bandcamp to match and queue the song cleanly. |
+
+---
+
+## Multi-Device & LAN Ecosystem
+
+Pair any combination of **desktop PCs, laptops (such as a Surface), tablets, and Android phones** on the same Wi-Fi/LAN via automatic mDNS discovery (`_modernmusic._tcp.local.`), QR scan, or manual IP + 6-digit PIN:
+
+- **Seamless Queue & Position Handoff:** Transfer playback—including the full queue, current track, and exact timestamp—between **This Computer**, connected remote computers (**Take over here / Relinquish**), and paired Android devices without restarting the song.
+- **Simultaneous Multi-Device Control:** When your desktop plays music, every paired controller (phone, tablet, Surface) mirrors live playback state, accepts Play Next / Queue / transport / volume commands at the same time, and shows live lyrics and visualizers on whichever screen you're holding.
+- **Quick Switching (`Ctrl+Shift+D` / `⌘+Shift+D`):** Toggle output devices with one shortcut on desktop or tap the cast pill in the Mini Player.
+- **Party / Guest QR Mode (Queue-Only):** Enable **Party / Guest QR mode** in Connect settings to generate a separate Guest PIN and `modernmusic://remote?...&role=guest` QR code. Guests can search your library and use **Play Next / Add to Queue**, while pause/skip/seek/volume, target switching, library/playlist edits, and YouTube session import remain locked (`403` / command rejected).
+- **Two-Way Metadata & Play-Stats Sync:** Play counts, track history, folders, placement, tags, smart playlists, hidden playlists, and genre edits stay synchronized across connected owner devices.
+- **Wake-on-LAN:** Paired hosts advertise non-virtual NIC MAC addresses over `/api/ping` and pairing links so saved offline computers show a **Wake PC** button that broadcasts IEEE 802.3 magic packets on UDP ports 9 and 7.
+- **Optional LAN Sign-In Import:** With owner approval (one-time prompt or saved preference), a secondary laptop or Android phone on your network can import your YouTube Music session cookies securely without typing passwords on every device.
+
+---
+
+## Android Companion App
+
+The native Kotlin + Jetpack Compose app (`android/`, package `com.modernmusic.android`) runs standalone mobile playback as well as full desktop remote control:
+
+- **Hardware Volume Buttons:** When remote-controlling a desktop inside the app, pressing your phone's physical Volume Up/Down keys adjusts the desktop volume with an on-screen HUD instead of changing your phone ringer volume.
+- **Live Visualizer Tab:** Includes **Bars**, **Wave**, and **Ring** visualizer styles streamed directly from Desktop's live audio FFT when in remote mode (or smooth ambient beat animation during local phone playback).
+- **Bluetooth Auto-Handoff & Resume Action:** Detects Bluetooth headsets/speakers (`A2DP`, `BLE`, `SCO`) connecting while you're remote-controlling Desktop and prompts to move playback to your phone—or switches automatically if **Auto-switch on Bluetooth** is enabled in Connect settings. Unplugging headphones while paired pauses cleanly and offers a **Resume on PC** notification action.
+- **Android Auto Support:** Implements `MediaBrowserServiceCompat` with voice search (`onPlayFromSearch`) and a car browse tree (*Liked Music, Playlists, Song List, Most Played, Recently Played*).
+- **Quick Settings Tile & Home Screen Widget:** Control Play/Pause, Previous, and Next and see the active track & output device from the notification shade tile or compact home screen widget.
+- **Strict Single-Output Audio Guard:** WebView playback is silenced whenever output ownership is switched to Desktop or another device so audio never plays from two systems at once.
+
+---
 
 ## Install
 
-Get the file for your system from the [latest release](https://github.com/JawshTheDark/modernmusic/releases/latest).
+Download the release package for your platform from the [**latest GitHub Release**](https://github.com/JawshTheDark/modernmusic/releases/latest):
 
-| System | File | How |
+| Platform | Artifact | Install Notes |
 |---|---|---|
-| **Windows** | `Modern-Music-…-x64.exe` | Run the installer. |
-| **Windows, no install** | `Modern-Music-…-portable.exe` | Just run it. |
-| **macOS** | `Modern-Music-…-mac.dmg` | Open it and drag the app to Applications, then see [Mac notes](#mac-notes) for the first start. |
-| **Arch, EndeavourOS, CachyOS, Manjaro** | `modern-music-…-x64.pacman` | `sudo pacman -U modern-music-*.pacman` |
-| **Ubuntu, Debian, Mint, Pop!_OS** | `modern-music-…-amd64.deb` | `sudo apt install ./modern-music-*.deb` |
-| **Other Linux** | `modern-music-…-x86_64.AppImage` | `chmod +x` it, then run it. |
-
-The Windows and Linux builds are for 64-bit Intel/AMD machines. The Mac build runs on Apple's own
-chips and on Intel.
-
-**Updates:** press **Update** in the app when it says there is a new version. It downloads and
-installs it, and the `.deb` and Arch packages ask for your password to do so. The Mac and portable
-versions link to the release instead.
+| **Windows (Installer)** | `Modern-Music-…-x64.exe` | Standard Windows installer with auto-updates. |
+| **Windows (Portable)** | `Modern-Music-…-portable.exe` | Run directly without installing. |
+| **macOS (Universal/Intel/ARM)** | `Modern-Music-…-mac.dmg` | Drag to **Applications** (see [macOS notes](#firefox-macos--linux-notes)). |
+| **Arch / EndeavourOS / Manjaro** | `modern-music-…-x64.pacman` | `sudo pacman -U modern-music-*.pacman` |
+| **Ubuntu / Debian / Mint / Pop!_OS** | `modern-music-…-amd64.deb` | `sudo apt install ./modern-music-*.deb` |
+| **Other Linux** | `modern-music-…-x86_64.AppImage` | `chmod +x` and run directly. |
+| **Android (8.0+ / API 26+)** | `Modern-Music-…-android.apk` | Sideload APK on phone/tablet (Android Auto, Widget & QS Tile included). |
 
 > [!IMPORTANT]
-> The Windows builds are unsigned, so SmartScreen shows "Windows protected your PC" the first
-> time. Choose **More info → Run anyway**.
+> **Windows SmartScreen:** Windows builds are unsigned; click **More info → Run anyway** on the first launch.
+> **Auto-updates:** Desktop installer / `.deb` / `.pacman` builds check GitHub Releases for updates automatically; macOS and portable builds open the release page.
 
-## Connect your account
+---
 
-Google refuses to show its sign-in page inside a desktop app. So instead of signing in *inside*
-the app, you stay signed in to YouTube Music in your normal browser, and a small companion
-extension hands the app your session over `127.0.0.1`. Your password never touches the app, and
-only `youtube.com` cookies are ever read.
+## Connect Your Account
 
-1. Open the app and note the **6-digit pairing code** on the connect screen.
-2. Load the extension:
-   - **Chrome, Edge, Brave, Chromium:** open `chrome://extensions`, turn on **Developer mode**,
-     click **Load unpacked** and choose the `extension` folder. The app's **Open that folder**
-     and **Copy its path** buttons take you to it.
-   - **Firefox:** open `about:debugging#/runtime/this-firefox`, click **Load Temporary
-     Add-on…** and choose `modern-music-link-firefox.xpi`. The app's **Show that file** button
-     finds it. See [Firefox](#firefox) for what "temporary" means.
-3. Be signed in at **music.youtube.com** in that browser.
-4. Click the **Modern Music Link** extension, type the code and press **Connect**.
+Desktop uses your existing signed-in browser rather than asking for your Google password inside Electron:
 
-The app signs in by itself and loads your library. Before any cookies are sent, the extension
-checks that whatever is listening actually knows the pairing code, so another program on your
-computer can't grab your session.
+1. Open Modern Music desktop and copy the **6-digit pairing code** shown on the welcome screen.
+2. Install the companion extension from the app's Connect screen:
+   - **Chrome / Edge / Brave / Chromium:** open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and pick the `extension` folder (**Open that folder** / **Copy its path** buttons in the app take you right there).
+   - **Firefox:** open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and pick `modern-music-link-firefox.xpi`.
+3. Make sure you are signed in to **music.youtube.com** in that browser.
+4. Click the **Modern Music Link** extension icon, enter the 6-digit code, and press **Connect**.
 
-To look around first, choose **Browse without connecting**: search and playback work, with
-YouTube's ads and no personal library.
+On **Android**, open the **Connect** tab to either sign in via the in-app **Sign in on phone** WebView or tap **Import YouTube sign-in from Desktop** after pairing over Wi-Fi.
 
-## Opening music links in the app
+To explore first without signing in, choose **Browse without connecting** (search and standard playback work; personal library requires sign-in).
 
-Windows and Linux don't let a desktop app claim one website's links: a link clicked anywhere
-opens the browser. So the hand-over happens there. Once the extension is paired, these links
-go to the app when they open **in a new tab** (which is how a link clicked in Discord, a chat or
-another site arrives), and the tab closes:
+---
 
-- a YouTube Music song, album, artist or playlist;
-- a **song.link** page;
-- a plain **youtube.com** link when the video is a song. Discord's preview card for a YouTube
-  Music link points at youtube.com, so shared songs often arrive this way. Real videos stay in
-  the browser.
+## Opening Music Links in the App
 
-It can be switched off in the extension's popup. Anything you open from inside a YouTube tab
-stays in the browser, and so does everything while the app isn't running.
+Once the browser extension is paired, links opened **in a new tab** (from Discord, chat apps, bookmarks, etc.) hand off cleanly to the desktop app and close the extra browser tab:
 
-Two other ways in: `modernmusic://open?url=<link>`, and a link on the command line
-(`modern-music <link>` on Linux, `"Modern Music.exe" <link>` on Windows).
+- `music.youtube.com` songs, albums, artists, and playlists
+- `song.link` pages
+- Plain `youtube.com` links that resolve to music tracks (regular non-music YouTube videos stay in your browser)
 
-## Listen together
+This can be toggled anytime in the extension popup. You can also launch links via `modernmusic://open?url=<link>` or CLI (`modern-music <link>` / `"Modern Music.exe" <link>`).
 
-Press the people icon in the title bar. One person opens a room and sends the invite link; the
-others paste it into the search box (or open it and press the button). Everyone plays the songs
-from their own YouTube Music, kept in step with the host.
+---
 
-Guests can put songs anywhere in the queue, and move or remove the ones they added. Unless the host
-turns it off, they also share the controls: pause, skip, seek, shuffle, and moving or removing any
-song. The queue shows who added what.
+## Listen Together
 
-Rooms go through `listen.irc.so`, a small relay that passes encrypted messages along. It can't read
-what you play or what you're called, but it does see the IP addresses of the people in a room. You
-can also open a room **on your own computer**, for people on the same network, or run
-[the relay](relay) yourself.
+Click the people icon in the title bar to host or join a synchronized listening room with friends anywhere:
 
-## Android app & remote control
+- Share the invite link; guests paste it into the search bar (or click to join) and stay in sync with the host queue.
+- Choose whether rooms route through the encrypted relay (`listen.irc.so`), stay **local to your Wi-Fi**, or point at a self-hosted instance of [`relay/`](relay).
+- Optionally lock transport controls so only the host can pause, skip, seek, or reorder other people's songs.
 
-The `android/` folder contains a native Kotlin + Jetpack Compose Android app (`com.modernmusic.android`)
-that works both as a standalone YouTube Music client on your phone and as a two-way remote over Wi-Fi:
+---
 
-- **Control your desktop from your phone:** browse your desktop library (including folders, tags, and
-  smart playlists), search, manage the queue, adjust volume, and view synced lyrics.
-- **Control your phone from your desktop:** click the phone icon in the desktop player bar (or open
-  **Connect & Phone Remote**) and switch playback to your paired Android device — the desktop UI
-  drives playback directly on the phone with queue hand-off.
-- **Automatic discovery & pairing:** the desktop advertises `_modernmusic._tcp.local.` via mDNS on
-  Wi-Fi and shows a QR code and 6-digit pairing PIN. You can also import your desktop YouTube Music
-  sign-in to a paired phone with one tap (after approving on the desktop).
+## Discord, Last.fm & ListenBrainz
 
-To build a debug APK on Windows (with Java 17–25 and Android SDK installed):
+Configure all three under **Settings → Share what you play**:
 
-```powershell
-cd android
-.\gradlew.bat assembleDebug
-```
+- **Discord Rich Presence:** Create a free app named **Modern Music** at the Discord Developer Portal and paste its Application ID to display track title, artist, album art, and progress.
+- **Last.fm & ListenBrainz:** Connect with your API key / user token. Offline plays are queued and scrobbled automatically when back online.
 
-The APK is output to `android/app/build/outputs/apk/debug/app-debug.apk`.
+---
 
-## Discord, Last.fm and ListenBrainz
+## Spotify (Optional)
 
-All three are off until you connect them, in **Settings → Share what you play**.
+Open **Spotify…** from the account menu to link your own Spotify Developer app (`Redirect URI: http://127.0.0.1:8798/callback`, **Web API** checked):
 
-- **Discord** needs an application ID, which is free: create an application named "Modern Music" at
-  discord.com/developers and copy its ID. The name is what friends see after "Listening to".
-- **Last.fm** needs an API key of your own from last.fm/api/account/create.
-- **ListenBrainz** needs the token from your settings page there.
+- **Share → Copy Spotify link** copies exact matched Spotify track URLs.
+- **Copy playlists** migrates Liked Songs and playlists between Spotify and YouTube Music in either direction (matched on title, artist, and duration). Audio never streams through Spotify outside Spotify's rules.
 
-Keys and tokens are kept encrypted on your computer.
+---
 
-## Spotify (optional)
+## Keyboard Shortcuts
 
-Spotify only gives API access through a developer app that belongs to you, and its owner needs
-Spotify Premium. In the account menu choose **Spotify…** and follow the steps: create an app at
-developer.spotify.com, add the redirect URI `http://127.0.0.1:8798/callback`, tick **Web API**,
-and paste the app's Client ID. The sign-in is kept encrypted on your computer.
+Press `?` anywhere inside the desktop app for the live list (`Cmd` replaces `Ctrl` on macOS, `Option` replaces `Alt`):
 
-- **Share → Copy Spotify link** copies the exact track instead of a search link.
-- **Copy playlists** moves your liked songs and your own playlists from Spotify to YouTube
-  Music, or any library playlist the other way. Songs are matched on title, artist and length;
-  anything without a confident match is listed rather than guessed.
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `Space` | Play / Pause | `Ctrl + K` | Command palette |
+| `Ctrl + →` / `Ctrl + ←` | Next / Previous track | `/` | Focus search |
+| `→` / `←` | Seek +5s / -5s | `Q` | Toggle queue |
+| `Ctrl + ↑` / `Ctrl + ↓` | Volume up / down | `Y` | Toggle lyrics panel |
+| `M` | Mute | `V` | Toggle visualizer |
+| `S` / `R` / `L` | Shuffle / Repeat / Like | `I` | Open mini player |
+| `Ctrl + Shift + D` | Switch output device | `Ctrl + Z` | Restore last queue |
+
+---
+
+## Firefox, macOS & Linux Notes
 
 <details>
-<summary>Limits that come from Spotify's rules</summary>
+<summary>Firefox temporary vs signed add-on details</summary>
 
-- An app can only read playlists you own or collaborate on, so a friend's playlist link can't
-  be opened.
-- Search returns few results per call, so large playlists take a while.
-- Spotify's music may not be played or mixed inside another service's player, so Spotify
-  tracks open in Spotify and are never played here.
+Standard Firefox clears temporary add-ons loaded via `about:debugging` on restart. For a permanent install, sign `modern-music-link-firefox.xpi` for private self-distribution ("On your own") on addons.mozilla.org, or use Firefox Developer Edition / Nightly / ESR with `xpinstall.signatures.required = false`.
 
 </details>
 
-## Firefox
-
-The extension's scripts are the same for every browser. Firefox needs a slightly different
-manifest, so the app builds the Firefox package from the bundled extension each time it starts.
-
-Ordinary Firefox only keeps add-ons that Mozilla has signed. An unsigned one loads from
-`about:debugging` as a **temporary** add-on, which works fully but is removed when Firefox
-closes. In practice: load it, pair, and load it again if the app asks you to connect again.
-
 <details>
-<summary>Making it permanent</summary>
+<summary>macOS first launch & audio visualizer behavior</summary>
 
-Get that same `.xpi` signed: sign in at addons.mozilla.org, go to Developer Hub → Submit a New
-Add-on → **On your own**, and upload it. Mozilla returns a signed copy that installs like any
-other add-on. Firefox Developer Edition, Nightly and ESR can instead accept unsigned add-ons
-with `xpinstall.signatures.required` set to `false` in `about:config`.
-
-If you keep YouTube Music in a container tab, have that container open when pairing.
+- **Gatekeeper:** Unsigned `.dmg` builds trigger macOS quarantine on first launch. Open **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr "/Applications/Modern Music.app"`.
+- **Closing window:** Pressing the red close button keeps music running in the background; click the Dock icon to reopen (`Cmd+Q` quits).
+- **Visualizer:** Direct per-app CoreAudio capture isn't enabled on macOS yet, so the visualizer renders smooth motion rather than live PCM bins.
 
 </details>
 
-## Mac notes
+<details>
+<summary>Linux packaging, visualizer & keyring notes</summary>
 
-- **The first start:** the app isn't signed with a paid Apple certificate, so macOS refuses to open
-  it at first. Try to open it once, then go to **System Settings → Privacy & Security**, scroll down
-  and press **Open Anyway**. Or run `xattr -cr "/Applications/Modern Music.app"` in Terminal.
-- **The red button** puts the window away and the music plays on. Click the Dock icon to bring it
-  back; Cmd+Q quits.
-- **Shortcuts** use Cmd where the other systems use Ctrl. Press `?` for the list.
-- **Visualizer:** it can't hear the app's audio on a Mac yet, so it moves by itself.
-- After an update macOS may ask again for access to the keychain, where your sign-ins are kept.
+- **Ubuntu 24.04+:** Use the `.deb` package instead of `.AppImage` so Chrome's unprivileged namespace sandbox works properly.
+- **Visualizer:** Uses `pactl` + `parec` (`pulseaudio-utils` / `libpulse`) to monitor only Modern Music's audio sink stream via PulseAudio/PipeWire (never opens any microphone).
+- **Snap / Flatpak browsers:** Copy the unpacked `extension` folder to a non-hidden path such as `~/Documents` so sandboxed browsers can pick it.
+- **Keyring & Tray:** GNOME Keyring / KWallet stores encrypted credentials cleanly; GNOME users need the AppIndicator extension for system tray icons.
 
-## Linux notes
+</details>
 
-- **Ubuntu 24.04 and newer:** prefer the `.deb`. Ubuntu blocks the sandbox that browser-based
-  apps rely on unless the app is installed properly, so the AppImage is likely to stop at
-  launch there.
-- **Visualizer:** it records this app's own playback stream through PulseAudio or PipeWire,
-  using `pactl` and `parec` (`pulseaudio-utils`, or `libpulse` on Arch). Without them it says
-  "No signal". On GNOME the microphone indicator may light up while it is open; no microphone
-  is involved.
-- **Media keys** go through the desktop's own media controls (MPRIS).
-- **Tray icon:** GNOME needs the AppIndicator extension to show tray icons.
-- **Snap or Flatpak browsers** usually can't open hidden folders such as `~/.config`. Copy the
-  `extension` folder somewhere visible, like `~/Documents`, and load it from there.
-- **Spotify sign-in** is only remembered if the desktop has a keyring (GNOME Keyring or
-  KWallet).
+---
 
-## Build it yourself
+## Build From Source
+
+**Prerequisites:** Node.js 22+ (`npm`), plus Android SDK (API 36) & JDK 17–25 if building the Android APK. On Windows/Linux desktop visualizer native capture helpers live under [`native/`](native).
 
 ```bash
+# Desktop
 npm ci
-npm run dev          # run from source
-npm run dist         # Windows installer and portable build
-npm run dist:linux   # AppImage, .deb and .pacman (on Linux)
-npm run dist:mac     # .dmg (on a Mac, or by running the "Mac app" workflow on GitHub)
-```
+npm run typecheck
+npm run build
+npm run dev          # run in dev mode
 
-From Windows, the Linux packages can be built in a container with Docker Desktop running:
+# Desktop packages
+npm run dist         # Windows NSIS installer + portable exe
+npm run dist:linux   # Linux AppImage, deb & pacman (or build-linux.ps1 with Docker)
+npm run dist:mac     # macOS dmg
+
+# Main process unit tests (Node 24 experimental TypeScript transform)
+node --import ./.github/ts-hook.mjs --experimental-transform-types --test src/main/remote.test.ts src/main/genre.test.ts
+```
 
 ```powershell
-powershell -File build\build-linux.ps1
+# Android (Windows PowerShell)
+cd android
+.\gradlew.bat testDebugUnitTest assembleDebug assembleRelease --no-daemon
 ```
 
-<details>
-<summary>Development switches</summary>
+Dev flags (ignored in packaged builds): `MYM_GUEST=1`, `MYM_MUTE=1`, `MYM_USER_DATA=<dir>`, `MYM_DEBUG_PORT=<port>`.
 
-Ignored in a packaged build: `MYM_GUEST=1` skips linking, `MYM_MUTE=1` mutes,
-`MYM_USER_DATA=<dir>` uses a separate profile, `MYM_DEBUG_PORT=<port>` enables remote
-debugging.
+---
 
-The app icon is generated by `node build/make-icon.mjs`.
+## Project Structure
 
-</details>
-
-<details>
-<summary>Making a release</summary>
-
-Installed copies update from the files on the latest GitHub release, so besides the installers it
-has to carry what the build writes next to them: `latest.yml`, `latest-linux.yml` and the
-`.exe.blockmap`. Upload the files under the names the build gave them.
-
-</details>
-
-## How it works
-
-The app hosts the real YouTube Music page in a hidden view. Playback happens in YouTube's own
-player on that page, and the same page makes the data requests, so the app never handles your
-credentials and never touches the audio stream.
-
-| Folder | What is in it |
+| Path | Role |
 |---|---|
-| `src/main` | Electron main process: the hidden page and its controller, the YouTube data layer, the loopback link server, Spotify, and the Linux audio capture. |
-| `src/renderer` | The React interface. |
-| `src/preload` | The bridge between the two. |
-| `extension` | The companion browser extension. |
-| `android` | Native Kotlin + Jetpack Compose Android app (APK) with two-way remote control. |
-| `relay` | The program that connects people listening together. |
-| `native` | The Windows helper that captures only this app's audio for the visualizer. |
-
-Built with Electron, React, TypeScript and zustand.
+| [`src/main`](src/main) | Electron main process: hidden YouTube Music host, InnerTube data bridge, LAN server & peer client (`RemoteServer`, `RemotePeerClient`, mDNS, Wake-on-LAN), scrobblers, Discord RPC, Spotify & Linux audio capture. |
+| [`src/renderer`](src/renderer) | React 19 + TypeScript + Zustand UI, dual-deck player, visualizers, Song List, folders/tags/smart playlists & Mini Player. |
+| [`src/preload`](src/preload) | Context-isolated IPC bridges (`index.ts`, `player.ts`). |
+| [`src/shared`](src/shared) | Shared TypeScript interfaces & LAN protocol contracts. |
+| [`android`](android) | Native Kotlin + Jetpack Compose Android client (`com.modernmusic.android`), WebView playback engine, LAN remote client, Android Auto `MediaBrowserServiceCompat`, Bluetooth handoff, Quick Settings tile, and Home Screen widget. |
+| [`extension`](extension) | Companion Chromium & Firefox browser extension for session linking and link handoff. |
+| [`relay`](relay) | WebSocket relay server for Listen Together rooms. |
+| [`native`](native) | Windows WASAPI loopback visualizer helper capturing only this app's audio. |
