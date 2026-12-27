@@ -40,6 +40,7 @@
   let lastProgress = Date.now()
   let retries = 0
   let rate = 1
+  let wantSeek = 0
 
   // ---- is it our song that is playing? ----
   // Usually the player says it is playing the id it was asked for. It can say another: YouTube
@@ -225,6 +226,20 @@
     const p = getPlayer()
     if (!p) return
     const videoId = reportId(p)
+    if (state === 1 && wantSeek > 2 && (!videoId || videoId === current || videoId === alias)) {
+      const targetSeek = wantSeek
+      wantSeek = 0
+      const curPos = p.getCurrentTime() || 0
+      if (Math.abs(curPos - targetSeek) > 3) {
+        try {
+          p.seekTo(targetSeek, true)
+          lastTime = targetSeek
+          lastProgress = Date.now()
+        } catch (e) {
+          /* ignore */
+        }
+      }
+    }
     emit('state', { state, videoId, time: p.getCurrentTime() || 0, duration: p.getDuration() || 0 })
     if (state === 1) {
       retries = 0
@@ -280,9 +295,10 @@
       }
     }
     if (current && (state === 1 || state === 3 || time !== lastTime || ad !== lastAd)) {
+      const shownTime = wantSeek > 2 && !ad && time < 2 && (state === -1 || state === 3 || state === 5) ? wantSeek : time
       emit('tick', {
         state,
-        time,
+        time: shownTime,
         duration: p.getDuration() || 0,
         loaded: p.getVideoLoadedFraction() || 0,
         ad,
@@ -306,7 +322,7 @@
     } else if (Date.now() - lastProgress > 12000 && retries < 2 && current) {
       retries++
       lastProgress = Date.now()
-      p.loadVideoById(current, time > 2 ? time : 0)
+      p.loadVideoById(current, wantSeek > 2 ? wantSeek : time > 2 ? time : 0)
     }
     lastTime = time
     lastAd = ad
@@ -341,10 +357,11 @@
       loadSeq++
       meta = nowPlaying || null
       wantPlay = !!autoplay
+      wantSeek = Number(start) || 0
       retries = 0
       lastProgress = Date.now()
-      if (autoplay) p.loadVideoById(videoId, start || 0)
-      else p.cueVideoById(videoId, start || 0)
+      if (autoplay) p.loadVideoById(videoId, wantSeek)
+      else p.cueVideoById(videoId, wantSeek)
       if (rate !== 1) {
         try {
           p.setPlaybackRate(rate)
@@ -371,6 +388,7 @@
     seek(seconds) {
       const p = getPlayer()
       if (!p) return
+      wantSeek = 0
       lastProgress = Date.now()
       p.seekTo(seconds, true)
     },
@@ -426,6 +444,7 @@
       before = null
       strayAt = 0
       retries = 0
+      wantSeek = 0
       wantPlay = false
       if (p) {
         try {

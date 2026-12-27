@@ -30,6 +30,9 @@ export class WsConnection {
     private readonly handlers: WebSocketHandlers,
     private readonly maskOutgoing = false
   ) {
+    const rawSock = socket as Partial<net.Socket>
+    rawSock.setNoDelay?.(true)
+    rawSock.setKeepAlive?.(true, 10_000)
     socket.on('data', (chunk: Buffer) => this.onData(chunk))
     socket.on('close', () => this.cleanup())
     socket.on('error', () => {
@@ -42,13 +45,17 @@ export class WsConnection {
     })
     this.pingTimer = setInterval(() => {
       if (this.closed) return
-      if (Date.now() - this.lastPong > 45_000) {
+      if (Date.now() - this.lastPong > 20_000) {
         this.close(1001, 'timeout')
         return
       }
       this.sendFrame(0x9, Buffer.alloc(0))
-    }, 15_000)
+    }, 8_000)
     this.pingTimer.unref?.()
+  }
+
+  lastActivity(): number {
+    return this.lastPong
   }
 
   static upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, handlers: WebSocketHandlers): WsConnection | null {

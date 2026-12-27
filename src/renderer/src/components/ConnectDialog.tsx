@@ -101,7 +101,7 @@ function ConnectDialog(): ReactNode {
     }
   }
 
-  const onlineDevices = info?.devices.filter((d) => d.connected) ?? []
+  const onlineDevices = info?.devices.filter((d) => d.connected || d.id === activeTarget) ?? []
   const peerConnected = peer?.status === 'connected' && !!peer.connectedServerId
   const controllingPeer = activeTarget.startsWith('peer:')
 
@@ -163,13 +163,15 @@ function ConnectDialog(): ReactNode {
                   <div className="remote-target-name">{d.name}</div>
                   <div className="remote-target-sub">
                     {isTarget
-                      ? track
-                        ? `Playing “${track.title}”`
-                        : `Playback active on this ${d.platform === 'desktop' ? 'computer' : 'device'}`
+                      ? !d.connected
+                        ? 'Reconnecting over Wi-Fi…'
+                        : track
+                          ? `Playing “${track.title}”`
+                          : `Playback active on this ${d.platform === 'desktop' ? 'computer' : 'device'}`
                       : `Connected · Click to play on this ${d.platform === 'desktop' ? 'computer' : 'device'}`}
                   </div>
                 </div>
-                {isTarget ? <span className="remote-pill">Active</span> : <span className="remote-pill ghost">Online</span>}
+                {isTarget ? <span className="remote-pill">{d.connected ? 'Active' : 'Reconnecting'}</span> : <span className="remote-pill ghost">Online</span>}
               </button>
             )
           })}

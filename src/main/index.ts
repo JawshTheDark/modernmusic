@@ -47,6 +47,7 @@ let remoteClient: RemotePeerClient | null = null
 let tray: Tray | null = null
 let vizProc: ChildProcess | null = null
 let vizStop: (() => void) | null = null
+let localVizWanted = false
 let spotify: SpotifyApi | null = null
 
 const EVENT_TYPES = new Set(['state', 'tick', 'ended', 'error', 'media', 'audio'])
@@ -288,14 +289,44 @@ function vizExe(): string {
 }
 
 /** Start the helper capturing this app's own audio (process-tree loopback) and forward the
- *  spectrum + waveform it prints to the renderer. */
+ *  spectrum + waveform it prints to the renderer and any subscribed remote controller. */
+function emitVizFrame(bins: number[] | null, wave?: number[] | null): void {
+  const localAllowed = (!remote || remote.info().activeTarget === 'desktop') && (!remoteClient || !remoteClient.isRemoteControlling())
+  if (localVizWanted && localAllowed) send({ type: 'audio', bins, wave })
+  if (localAllowed) {
+    if (remote?.hasVizSubscribers()) remote.pushVizFrame(bins, wave)
+    if (remoteClient?.wantsLocalViz()) remoteClient.pushVizFrame(bins, wave)
+  }
+}
+
+function syncVizState(): void {
+  const localAllowed = (!remote || remote.info().activeTarget === 'desktop') && (!remoteClient || !remoteClient.isRemoteControlling())
+  const shouldCapture =
+    localAllowed && (localVizWanted || (remote?.hasVizSubscribers() ?? false) || (remoteClient?.wantsLocalViz() ?? false))
+  if (shouldCapture) startViz()
+  else stopViz()
+
+  if (!localAllowed && localVizWanted) {
+    if (remoteClient?.isRemoteControlling()) {
+      remote?.setControllerVizSub(null, false)
+      remoteClient.setRemoteVizSub(true)
+    } else if (remote && remote.info().activeTarget !== 'desktop') {
+      remoteClient?.setRemoteVizSub(false)
+      remote.setControllerVizSub(remote.info().activeTarget, true)
+    }
+  } else {
+    remoteClient?.setRemoteVizSub(false)
+    remote?.setControllerVizSub(null, false)
+  }
+}
+
 function startViz(): void {
   if (LINUX) {
     // No helper program on Linux: the sound server can record one app's stream (viz-linux.ts).
     vizStop ??= startLinuxViz({
       pids: () => [process.pid, ...app.getAppMetrics().map((m) => m.pid)],
       appName: app.getName(),
-      onFrame: (bins, wave) => send({ type: 'audio', bins, wave })
+      onFrame: (bins, wave) => emitVizFrame(bins, wave)
     })
     return
   }
@@ -314,7 +345,7 @@ function startViz(): void {
         if (semi < 0) continue
         const bins = line.slice(0, semi).split(',').map(Number)
         const wave = line.slice(semi + 1).split(',').map(Number)
-        send({ type: 'audio', bins, wave })
+        emitVizFrame(bins, wave)
       }
     })
     const clear = (): void => {
@@ -523,6 +554,7 @@ function createWindow(): void {
     const allowed = isLocalOutputAllowed()
     decks?.setRemoteSilenced(!allowed)
     if (!allowed) void decks?.stop()
+    syncVizState()
   }
 
   remote = new RemoteServer({
@@ -555,7 +587,11 @@ function createWindow(): void {
       send({ type: 'remote-target', target, deviceName, handoff })
     },
     onPhonePlayback: (deviceId, state) => send({ type: 'remote-playback', deviceId, state }),
-    onSyncPrompt: (deviceId, deviceName) => send({ type: 'remote-sync-prompt', deviceId, deviceName })
+    onSyncPrompt: (deviceId, deviceName) => send({ type: 'remote-sync-prompt', deviceId, deviceName }),
+    onVizSub: () => syncVizState(),
+    onVizFrame: (bins, wave) => {
+      if (localVizWanted && !isLocalOutputAllowed()) send({ type: 'audio', bins, wave })
+    }
   })
   void remote.init()
 
@@ -574,6 +610,10 @@ function createWindow(): void {
     onTarget: (activeTarget, handoff) => {
       syncOutputSilence()
       send({ type: 'peer-target', activeTarget, handoff })
+    },
+    onVizSub: () => syncVizState(),
+    onVizFrame: (bins, wave) => {
+      if (localVizWanted && !isLocalOutputAllowed()) send({ type: 'audio', bins, wave })
     }
   })
   void remoteClient.init()
@@ -738,8 +778,8 @@ function registerIpc(): void {
 
   ipcMain.handle('viz', (event, command: string) => {
     fromApp(event)
-    if (command === 'start') startViz()
-    else stopViz()
+    localVizWanted = command === 'start'
+    syncVizState()
   })
 
   // Spotify, through the user's own developer app. Tokens stay in this process.
@@ -917,9 +957,27 @@ function registerIpc(): void {
   })
   // Lyrics come from LRCLIB, an open lyrics database with no account or key. Only the song's
   // title, artist, album and length are sent.
-  ipcMain.handle('lyrics', (event, song: unknown): Promise<Lyrics | null> => {
+  ipcMain.handle('lyrics', async (event, song: unknown): Promise<Lyrics | null> => {
     fromAppOrMini(event)
-    return fetchLyrics(song)
+    let hit: Lyrics | null = null
+    try {
+      hit = await fetchLyrics(song)
+    } catch (err) {
+      if (!remoteClient?.isConnected()) throw err
+    }
+    if (hit) return hit
+    if (remoteClient?.isConnected() && song && typeof song === 'object') {
+      const s = song as { title?: unknown; artist?: unknown; album?: unknown; duration?: unknown }
+      if (typeof s.title === 'string' && typeof s.artist === 'string') {
+        return remoteClient.lookupLyrics({
+          title: s.title,
+          artist: s.artist,
+          album: typeof s.album === 'string' ? s.album : undefined,
+          duration: typeof s.duration === 'number' ? s.duration : undefined
+        })
+      }
+    }
+    return null
   })
   ipcMain.handle('genre', (event, song: unknown): Promise<string | null> => {
     fromAppOrMini(event)

@@ -9,6 +9,7 @@ import com.modernmusic.android.model.DiscoveredDesktop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,10 +45,12 @@ class MdnsDiscovery(context: Context) {
   fun start() {
     if (discoveryListener != null) return
     runCatching {
-      multicastLock = wifiManager.createMulticastLock("modern-music-mdns").apply {
-        setReferenceCounted(false)
-        acquire()
+      if (multicastLock == null) {
+        multicastLock = wifiManager.createMulticastLock("modern-music-mdns").apply {
+          setReferenceCounted(false)
+        }
       }
+      if (multicastLock?.isHeld != true) multicastLock?.acquire()
     }
 
     val listener = object : NsdManager.DiscoveryListener {
@@ -72,7 +75,12 @@ class MdnsDiscovery(context: Context) {
       }
 
       override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+        discoveryListener = null
         _scanning.value = false
+        scope.launch {
+          delay(2500L)
+          if (discoveryListener == null) start()
+        }
       }
 
       override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {

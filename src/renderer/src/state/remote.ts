@@ -108,6 +108,10 @@ function pushDesktopPlayback(): void {
   }
 }
 
+const pushPlaybackSoon = debounce(() => {
+  pushDesktopPlayback()
+}, 300)
+
 const pushLibrarySoon = debounce(() => {
   window.api.remote.pushLibrary(buildLibrarySnapshot())
 }, 400)
@@ -118,6 +122,9 @@ const pushMetaSoon = debounce(() => {
 
 let started = false
 let lastConnectedCount = 0
+let lastRemoteSnapshotAt = 0
+let suppressPeerHandoffUntil = 0
+let skipNextRemoteTargetRestore = false
 
 function syncOverlayMeta(meta: RemoteMetaSnapshot | null): void {
   if (!meta || useLibrary.getState().account?.signedIn) return
@@ -164,9 +171,10 @@ function applyPeerState(peer: RemoteClientState): void {
     return
   }
 
-  // If we just left remote control of a peer host and host server has no incoming target active, restore local.
+  // If we are truly no longer controlling a peer host (disconnected or local mode), restore local.
+  // Keep remote output intact across brief 'connecting' / 'reconnecting' network blips!
   const wasControllingPeer = get().activeTarget.startsWith('peer:')
-  if (wasControllingPeer && (!serverInfo || serverInfo.activeTarget === 'desktop')) {
+  if (wasControllingPeer && (peer.controlMode === 'local' || peer.status === 'disconnected') && (!serverInfo || serverInfo.activeTarget === 'desktop')) {
     set({ activeTarget: 'desktop', activeTargetName: null, activeTargetKind: 'local' })
     setRemoteOutput(null)
   }
@@ -224,6 +232,7 @@ export function startRemote(): void {
       now.sleepTrackEnd !== before.sleepTrackEnd ||
       Math.abs(now.time - before.time) > 1.5
     if (structural) pushDesktopPlayback()
+    else if (now.status !== 'playing' && now.time !== before.time) pushPlaybackSoon()
   })
 
   setInterval(() => {
@@ -330,7 +339,7 @@ export async function switchOutputTarget(target: 'desktop' | 'peer' | string, tr
 
   try {
     if (target === 'peer') {
-      const handoff = transfer && !isRemoteOutput() ? exportPlaybackSnapshot() : undefined
+      const handoff = transfer ? exportPlaybackSnapshot() : undefined
       const peer = await window.api.remote.peerControl('remote', transfer, handoff)
       applyPeerState(peer)
       toast(`Controlling ${peer.connectedServerName ?? 'Remote PC'}`)
@@ -341,21 +350,35 @@ export async function switchOutputTarget(target: 'desktop' | 'peer' | string, tr
       // Coming back to local computer from either a paired phone/device or a remote host PC.
       if (cur.startsWith('peer:')) {
         const hostSnap = transfer ? s.peer?.hostPlayback ?? undefined : undefined
+        if (hostSnap && hostSnap.queue.length > 0) {
+          suppressPeerHandoffUntil = Date.now() + 3000
+        }
         const peer = await window.api.remote.peerControl('local', transfer)
-        applyPeerState(peer)
+        if (hostSnap && hostSnap.queue.length > 0) {
+          set({ activeTarget: 'desktop', activeTargetName: null, activeTargetKind: 'local', peer })
+          setRemoteOutput(null, {
+            restoreSnapshot: hostSnap,
+            autoplay: hostSnap.status === 'playing' || hostSnap.status === 'loading'
+          })
+        } else {
+          applyPeerState(peer)
+        }
         if (!useLibrary.getState().account?.signedIn && transfer) {
           toast('Playing locally (signed out — import session from host for ad-free playback)')
         } else {
           toast('Playing on this computer')
         }
-        if (hostSnap) {
-          loadSnapshot(hostSnap, hostSnap.status === 'playing' || hostSnap.status === 'loading')
-        }
         return
       }
       const device = s.info?.devices.find((d) => d.id === cur)
-      const phoneSnap = transfer ? (device?.playback ?? exportPlaybackSnapshot()) : undefined
-      await window.api.remote.selectTarget('desktop')
+      const phoneSnap = transfer ? (device?.playback?.queue.length ? device.playback : exportPlaybackSnapshot()) : undefined
+      skipNextRemoteTargetRestore = !!phoneSnap
+      try {
+        await window.api.remote.selectTarget('desktop')
+      } finally {
+        skipNextRemoteTargetRestore = false
+      }
+      lastRemoteSnapshotAt = 0
       setRemoteOutput(null, phoneSnap ? { restoreSnapshot: phoneSnap, autoplay: phoneSnap.status === 'playing' || phoneSnap.status === 'loading' } : undefined)
       toast('Playing on this computer')
       return
@@ -365,7 +388,7 @@ export async function switchOutputTarget(target: 'desktop' | 'peer' | string, tr
     if (cur.startsWith('peer:')) {
       await window.api.remote.peerControl('local', false)
     }
-    const handoff = transfer && !isRemoteOutput() ? exportPlaybackSnapshot() : undefined
+    const handoff = transfer ? exportPlaybackSnapshot() : undefined
     await window.api.remote.selectTarget(target, handoff)
   } catch (err) {
     toast(errText(err), { kind: 'error' })
@@ -437,12 +460,13 @@ export function handleRemoteEvent(event: AppEvent): void {
       return
     }
     case 'remote-target': {
+      lastRemoteSnapshotAt = 0
       if (event.target === 'desktop') {
         const wasServerRemote = !get().activeTarget.startsWith('peer:') && isRemoteOutput()
         if (!get().activeTarget.startsWith('peer:')) {
           set({ activeTarget: 'desktop', activeTargetName: null, activeTargetKind: 'local' })
         }
-        if (wasServerRemote) setRemoteOutput(null)
+        if (wasServerRemote) setRemoteOutput(null, { skipRestore: !!event.handoff || skipNextRemoteTargetRestore })
       } else {
         const dev = get().info?.devices.find((d) => d.id === event.target)
         const name = event.deviceName ?? dev?.name ?? 'Remote Device'
@@ -464,6 +488,9 @@ export function handleRemoteEvent(event: AppEvent): void {
     }
     case 'remote-playback': {
       if (get().activeTarget === event.deviceId) {
+        const ts = typeof event.state.updatedAt === 'number' ? event.state.updatedAt : 0
+        if (ts > 0 && lastRemoteSnapshotAt > 0 && ts < lastRemoteSnapshotAt) return
+        if (ts > 0) lastRemoteSnapshotAt = ts
         applyRemoteSnapshot(event.state)
       }
       return
@@ -497,6 +524,10 @@ export function handleRemoteEvent(event: AppEvent): void {
       const peer = get().peer
       if (!peer) return
       if (event.activeTarget === peer.deviceId && event.handoff && event.handoff.queue.length > 0) {
+        if (Date.now() < suppressPeerHandoffUntil) {
+          suppressPeerHandoffUntil = 0
+          return
+        }
         loadSnapshot(event.handoff, event.handoff.status === 'playing' || event.handoff.status === 'loading')
         toast(`Playback moved to ${peer.deviceName}`)
       } else if (event.activeTarget === 'desktop' && peer.controlMode === 'remote') {

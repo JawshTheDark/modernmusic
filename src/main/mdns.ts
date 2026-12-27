@@ -181,6 +181,7 @@ export class MdnsAdvertiser {
   private socket: Socket | null = null
   private timers: NodeJS.Timeout[] = []
   private periodic: NodeJS.Timeout | null = null
+  private readonly joinedAddrs = new Set<string>()
   private stopped = false
 
   constructor(private readonly options: MdnsOptions) {}
@@ -238,13 +239,7 @@ export class MdnsAdvertiser {
 
       sock.bind(MDNS_PORT, () => {
         if (this.stopped) return
-        for (const lan of localAddresses()) {
-          try {
-            sock.addMembership(MDNS_ADDR, lan.address)
-          } catch {
-            /* interface may not support multicast */
-          }
-        }
+        this.refreshMemberships()
         try {
           sock.setMulticastTTL(255)
           sock.setMulticastLoopback(true)
@@ -255,15 +250,35 @@ export class MdnsAdvertiser {
         for (const delay of [1000, 3000, 7000]) {
           this.timers.push(setTimeout(() => !this.stopped && this.announce(120), delay))
         }
-        this.periodic = setInterval(() => !this.stopped && this.announce(120), 60_000)
+        this.periodic = setInterval(() => !this.stopped && this.announce(120), 30_000)
       })
     } catch {
       /* mDNS unavailable */
     }
   }
 
+  private refreshMemberships(): void {
+    const sock = this.socket
+    if (!sock || this.stopped) return
+    const current = localAddresses()
+    const currentSet = new Set(current.map((c) => c.address))
+    for (const addr of [...this.joinedAddrs]) {
+      if (!currentSet.has(addr)) this.joinedAddrs.delete(addr)
+    }
+    for (const lan of current) {
+      if (this.joinedAddrs.has(lan.address)) continue
+      try {
+        sock.addMembership(MDNS_ADDR, lan.address)
+        this.joinedAddrs.add(lan.address)
+      } catch {
+        /* interface may not support multicast */
+      }
+    }
+  }
+
   stop(): void {
     this.stopped = true
+    this.joinedAddrs.clear()
     for (const t of this.timers) clearTimeout(t)
     this.timers = []
     if (this.periodic) {
@@ -291,6 +306,7 @@ export class MdnsAdvertiser {
   private announce(ttl: number): void {
     const sock = this.socket
     if (!sock) return
+    if (ttl > 0) this.refreshMemberships()
     for (const lan of localAddresses().slice(0, 3)) {
       const packet = buildMdnsResponse({
         instanceName: this.instanceName(),
@@ -424,6 +440,7 @@ export class MdnsBrowser {
   private socket: Socket | null = null
   private queryTimer: NodeJS.Timeout | null = null
   private readonly peers = new Map<string, DiscoveredHost & { expiresAt: number }>()
+  private readonly joinedAddrs = new Set<string>()
   private stopped = false
 
   constructor(
@@ -461,13 +478,7 @@ export class MdnsBrowser {
       })
       sock.bind(MDNS_PORT, () => {
         if (this.stopped) return
-        for (const lan of localAddresses()) {
-          try {
-            sock.addMembership(MDNS_ADDR, lan.address)
-          } catch {
-            /* ignore */
-          }
-        }
+        this.refreshMemberships()
         this.query()
         this.queryTimer = setInterval(() => {
           this.prune()
@@ -479,9 +490,29 @@ export class MdnsBrowser {
     }
   }
 
+  private refreshMemberships(): void {
+    const sock = this.socket
+    if (!sock || this.stopped) return
+    const current = localAddresses()
+    const currentSet = new Set(current.map((c) => c.address))
+    for (const addr of [...this.joinedAddrs]) {
+      if (!currentSet.has(addr)) this.joinedAddrs.delete(addr)
+    }
+    for (const lan of current) {
+      if (this.joinedAddrs.has(lan.address)) continue
+      try {
+        sock.addMembership(MDNS_ADDR, lan.address)
+        this.joinedAddrs.add(lan.address)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
   query(): void {
     const sock = this.socket
     if (!sock || this.stopped) return
+    this.refreshMemberships()
     const q = buildMdnsQuery()
     for (const lan of localAddresses().slice(0, 3)) {
       try {
@@ -520,6 +551,7 @@ export class MdnsBrowser {
 
   stop(): void {
     this.stopped = true
+    this.joinedAddrs.clear()
     if (this.queryTimer) {
       clearInterval(this.queryTimer)
       this.queryTimer = null

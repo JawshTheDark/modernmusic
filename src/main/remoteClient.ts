@@ -47,6 +47,8 @@ export interface RemotePeerClientDeps {
   onState: (state: RemoteClientState) => void
   onCommand: (deviceId: string, deviceName: string, command: RemoteCommand) => void
   onTarget: (activeTarget: 'desktop' | string, handoff: RemotePlaybackSnapshot | null) => void
+  onVizSub?: (wanted: boolean) => void
+  onVizFrame?: (bins: number[] | null, wave?: number[] | null) => void
 }
 
 const hmac = (code: string, msg: string): string => createHmac('sha256', code).update(msg).digest('base64url')
@@ -108,6 +110,10 @@ export class RemotePeerClient {
   private intentionalClose = false
   private reconnectTimer: NodeJS.Timeout | null = null
   private attempt = 0
+  private hostWantsViz = false
+  private remoteVizWanted = false
+  private lastVizSentAt = 0
+  private readonly pendingCommands: RemoteCommand[] = []
 
   constructor(private readonly deps: RemotePeerClientDeps) {}
 
@@ -136,6 +142,19 @@ export class RemotePeerClient {
       this.browser = new MdnsBrowser(this.deps.getOwnServerId, (list) => {
         this.discovered = list
         this.emitState()
+        const target = this.activeHost ?? this.persisted.pairedHosts[0]
+        if (target && !this.intentionalClose && (this.status === 'reconnecting' || this.status === 'disconnected')) {
+          const hit = list.find((d) => d.serverId === target.serverId)
+          if (hit) {
+            const updated: PairedHost = {
+              ...target,
+              hosts: [...new Set([hit.host, ...target.hosts])],
+              port: hit.port
+            }
+            this.clearReconnect()
+            void this.connectHost(updated, hit.host).catch(() => this.scheduleReconnect())
+          }
+        }
       })
       this.browser.start()
     }
@@ -307,6 +326,10 @@ export class RemotePeerClient {
           onClose: () => {
             if (this.ws !== conn) return
             this.ws = null
+            if (this.hostWantsViz) {
+              this.hostWantsViz = false
+              this.deps.onVizSub?.(false)
+            }
             if (this.intentionalClose) {
               this.status = 'disconnected'
               this.emitState()
@@ -340,6 +363,12 @@ export class RemotePeerClient {
     this.activeIp = null
     this.status = 'disconnected'
     this.controlMode = 'local'
+    this.pendingCommands.length = 0
+    if (this.hostWantsViz) {
+      this.hostWantsViz = false
+      this.deps.onVizSub?.(false)
+    }
+    this.remoteVizWanted = false
     this.emitState()
     return this.state()
   }
@@ -362,6 +391,9 @@ export class RemotePeerClient {
     if (mode === 'remote' && !this.isConnected()) throw new Error('Not connected to a host computer')
     this.controlMode = mode
     if (mode === 'remote') {
+      if (transfer && handoffSnapshot) {
+        this.hostPlayback = handoffSnapshot
+      }
       this.ws?.sendJson({
         type: 'request_target',
         target: 'desktop',
@@ -375,9 +407,35 @@ export class RemotePeerClient {
     return this.state()
   }
 
+  wantsLocalViz(): boolean {
+    return this.hostWantsViz && this.controlMode === 'local'
+  }
+
+  setRemoteVizSub(enabled: boolean): void {
+    this.remoteVizWanted = enabled
+    if (this.ws && this.status === 'connected') {
+      this.ws.sendJson({ type: 'viz_sub', enabled })
+    }
+  }
+
+  pushVizFrame(bins: number[] | null, wave?: number[] | null): void {
+    if (!this.ws || this.status !== 'connected' || !this.hostWantsViz || this.controlMode !== 'local') return
+    const now = Date.now()
+    if (now - this.lastVizSentAt < 30) return
+    this.lastVizSentAt = now
+    this.ws.sendJson({ type: 'viz_frame', bins, wave: wave ?? null })
+  }
+
   sendCommand(command: RemoteCommand): void {
-    if (!this.ws || this.status !== 'connected') throw new Error('Not connected to a host computer')
-    this.ws.sendJson({ type: 'desktop_command', command })
+    if (this.ws && this.status === 'connected' && this.ws.sendJson({ type: 'desktop_command', command })) {
+      return
+    }
+    if (this.activeHost && !this.intentionalClose) {
+      this.pendingCommands.push(command)
+      if (this.pendingCommands.length > 16) this.pendingCommands.shift()
+      return
+    }
+    throw new Error('Not connected to a host computer')
   }
 
   pushLocalPlayback(snapshot: RemotePlaybackSnapshot): void {
@@ -410,6 +468,15 @@ export class RemotePeerClient {
         this.controlMode = 'local'
       } else if (this.controlMode === 'local' && (prevTarget === this.persisted.deviceId || target !== 'desktop' || desktopPlaying)) {
         this.controlMode = 'remote'
+      }
+      if (this.remoteVizWanted && this.controlMode === 'remote') {
+        this.ws?.sendJson({ type: 'viz_sub', enabled: true })
+      }
+      if (this.pendingCommands.length > 0 && this.ws && this.status === 'connected') {
+        const queued = this.pendingCommands.splice(0)
+        for (const cmd of queued) {
+          if (!this.ws.sendJson({ type: 'desktop_command', command: cmd })) break
+        }
       }
       this.emitState()
       return
@@ -447,6 +514,17 @@ export class RemotePeerClient {
         this.activeHost?.serverName ?? 'Host Desktop',
         msg.command as RemoteCommand
       )
+      return
+    }
+    if (type === 'viz_sub') {
+      this.hostWantsViz = msg.enabled === true
+      this.deps.onVizSub?.(this.hostWantsViz)
+      return
+    }
+    if (type === 'viz_frame' && this.controlMode === 'remote') {
+      const bins = Array.isArray(msg.bins) ? (msg.bins as unknown[]).slice(0, 128).map((n) => (typeof n === 'number' ? n : 0)) : null
+      const wave = Array.isArray(msg.wave) ? (msg.wave as unknown[]).slice(0, 512).map((n) => (typeof n === 'number' ? n : 0)) : null
+      this.deps.onVizFrame?.(bins, wave)
     }
   }
 
@@ -454,7 +532,7 @@ export class RemotePeerClient {
     this.clearReconnect()
     const host = this.activeHost
     if (!host || this.intentionalClose) return
-    const wait = Math.min(2000 * Math.pow(1.5, this.attempt++), 15_000)
+    const wait = Math.min(1000 * Math.pow(1.5, this.attempt++), 8_000)
     this.reconnectTimer = setTimeout(() => {
       if (!this.intentionalClose && this.activeHost?.serverId === host.serverId) {
         void this.connectHost(host).catch(() => this.scheduleReconnect())

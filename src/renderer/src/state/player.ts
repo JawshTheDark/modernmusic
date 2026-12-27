@@ -102,6 +102,8 @@ export interface RemoteOutputAdapter {
 }
 
 let remoteOutput: RemoteOutputAdapter | null = null
+let remoteSeekHoldUntil = 0
+let remoteVolumeHoldUntil = 0
 let savedDesktop: {
   queue: QueueItem[]
   index: number
@@ -170,6 +172,8 @@ export function loadSnapshot(snapshot: RemotePlaybackSnapshot, autoplay?: boolea
 
 export function applyRemoteSnapshot(snapshot: RemotePlaybackSnapshot): void {
   if (!remoteOutput) return
+  const prev = get()
+  const now = Date.now()
   const queue: QueueItem[] = (snapshot.queue ?? []).map((q, i) => ({
     uid: q.uid || `rem-${i}`,
     track: q.track,
@@ -181,11 +185,11 @@ export function applyRemoteSnapshot(snapshot: RemotePlaybackSnapshot): void {
     queue,
     index,
     status: snapshot.status ?? 'idle',
-    time: Math.max(0, snapshot.time || 0),
+    time: now < remoteSeekHoldUntil ? prev.time : Math.max(0, snapshot.time || 0),
     duration: Math.max(0, snapshot.duration || 0),
     loaded: Math.max(0, Math.min(1, snapshot.loaded || 0)),
-    volume: Math.max(0, Math.min(100, Math.round(snapshot.volume ?? 80))),
-    muted: !!snapshot.muted,
+    volume: now < remoteVolumeHoldUntil ? prev.volume : Math.max(0, Math.min(100, Math.round(snapshot.volume ?? 80))),
+    muted: now < remoteVolumeHoldUntil ? prev.muted : !!snapshot.muted,
     shuffle: !!snapshot.shuffle,
     repeat: snapshot.repeat === 'all' || snapshot.repeat === 'one' ? snapshot.repeat : 'off',
     autoplay: snapshot.autoplay !== false,
@@ -198,7 +202,7 @@ export function applyRemoteSnapshot(snapshot: RemotePlaybackSnapshot): void {
 
 export function setRemoteOutput(
   adapter: RemoteOutputAdapter | null,
-  options?: { restoreSnapshot?: RemotePlaybackSnapshot; autoplay?: boolean }
+  options?: { restoreSnapshot?: RemotePlaybackSnapshot; autoplay?: boolean; skipRestore?: boolean }
 ): void {
   if (adapter) {
     if (!remoteOutput) {
@@ -219,8 +223,10 @@ export function setRemoteOutput(
     remoteOutput = adapter
     return
   }
-  if (!remoteOutput) return
+  if (!remoteOutput && !options?.restoreSnapshot) return
   remoteOutput = null
+  remoteSeekHoldUntil = 0
+  remoteVolumeHoldUntil = 0
   if (options?.restoreSnapshot) {
     savedDesktop = null
     loadSnapshot(options.restoreSnapshot, options.autoplay)
@@ -228,6 +234,7 @@ export function setRemoteOutput(
   }
   const back = savedDesktop
   savedDesktop = null
+  if (options?.skipRestore) return
   if (back) {
     set({
       queue: back.queue,
@@ -453,6 +460,7 @@ export function restoreQueue(options: { autoplay?: boolean } = {}): void {
 export const currentItem = (s: PlayerState = get()): QueueItem | undefined => s.queue[s.index]
 
 function start(index: number, options: { autoplay?: boolean; at?: number } = {}): void {
+  if (remoteOutput) return
   const item = get().queue[index]
   if (!item) return
   const autoplay = options.autoplay !== false
@@ -468,6 +476,7 @@ function start(index: number, options: { autoplay?: boolean; at?: number } = {})
 
 /** Like `start`, but the song comes in on the second player while the current one fades out. */
 function crossTo(index: number, seconds: number): void {
+  if (remoteOutput) return
   const item = get().queue[index]
   if (!item) return
   countedFor = null
@@ -822,6 +831,7 @@ export function seek(seconds: number): void {
   if (guest) return guest.ask('seek', seconds)
   if (remoteOutput) {
     const t = Math.max(0, Math.min(seconds, s.duration > 0 ? s.duration - 0.25 : seconds))
+    remoteSeekHoldUntil = Date.now() + 1200
     set({ time: t })
     remoteOutput.send({ type: 'seek', time: t })
     return
@@ -834,6 +844,7 @@ export function seek(seconds: number): void {
 export function setVolume(volume: number): void {
   const v = Math.max(0, Math.min(100, Math.round(volume)))
   if (remoteOutput) {
+    remoteVolumeHoldUntil = Date.now() + 1200
     set({ volume: v, muted: v === 0 ? get().muted : false })
     remoteOutput.send({ type: 'volume', volume: v })
     return
@@ -847,6 +858,7 @@ export function toggleMute(): void {
   const muted = !get().muted
   set({ muted })
   if (remoteOutput) {
+    remoteVolumeHoldUntil = Date.now() + 1200
     remoteOutput.send({ type: 'mute', muted })
     return
   }
@@ -1192,7 +1204,7 @@ interface Saved {
 
 const snapshot = (): Saved => {
   const s = get()
-  const mine = own ?? s // a friend's queue is not this one's to remember
+  const mine = own ?? (remoteOutput && savedDesktop ? { ...s, ...savedDesktop } : s) // keep own desktop queue intact while controlling another device
   return {
     queue: mine.queue.slice(0, 2000).map((q) => q.track),
     index: mine.index,
@@ -1251,6 +1263,16 @@ export async function hydratePlayer(): Promise<void> {
   })
   useUI.subscribe((now, before) => now.queueOpen !== before.queueOpen && saveSoon())
   setInterval(rescue, 3000)
+  // Smooth remote playback progress between 1s LAN state snapshots so synced lyrics & seek bars glide smoothly.
+  setInterval(() => {
+    if (!remoteOutput) return
+    const s = get()
+    if (s.status !== 'playing' || s.ad || s.index < 0) return
+    if (Date.now() < remoteSeekHoldUntil) return
+    const step = 0.25 * (s.rate || 1)
+    const nextTime = s.duration > 0 ? Math.min(s.duration, s.time + step) : s.time + step
+    if (nextTime !== s.time) set({ time: nextTime })
+  }, 250)
   // Playback position changes four times a second; saving it every few seconds is plenty.
-  setInterval(() => get().status === 'playing' && save(), 5000)
+  setInterval(() => !remoteOutput && get().status === 'playing' && save(), 5000)
 }

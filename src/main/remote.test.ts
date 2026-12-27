@@ -521,3 +521,113 @@ test('RemoteServer preserves active target across brief WS drop and reconciles s
     remote.stop()
   }
 })
+
+test('RemoteServer queues commands during brief reconnect and streams visualizer frames bidirectionally', async () => {
+  let hostStore: unknown = {
+    enabled: true,
+    serverId: 'vizhost01',
+    code: '135790',
+    allowSessionSync: false,
+    devices: []
+  }
+  let clientStore: unknown = {
+    deviceId: 'surface-viz',
+    deviceName: 'Surface',
+    pairedHosts: []
+  }
+
+  const hostVizSubs: boolean[] = []
+  const clientVizSubs: boolean[] = []
+  const hostReceivedFrames: Array<{ bins: number[] | null; wave?: number[] | null }> = []
+  const clientReceivedFrames: Array<{ bins: number[] | null; wave?: number[] | null }> = []
+  const hostCommands: RemoteCommand[] = []
+
+  const hostServer = new RemoteServer({
+    storage: { read: async () => hostStore, write: async (d) => { hostStore = d } },
+    getYt: () => null,
+    getCookies: async () => [],
+    lookupLyrics: async () => null,
+    lookupShare: async () => ({ host: 'music.youtube.com', path: '/watch' }),
+    onInfo: () => undefined,
+    onCommand: (_id, _name, cmd) => hostCommands.push(cmd),
+    onTarget: () => undefined,
+    onPhonePlayback: () => undefined,
+    onSyncPrompt: () => undefined,
+    onVizSub: (wanted) => hostVizSubs.push(wanted),
+    onVizFrame: (bins, wave) => hostReceivedFrames.push({ bins, wave }),
+    disconnectGraceMs: 400
+  })
+
+  await hostServer.init()
+  const info = hostServer.info()
+
+  const client = new RemotePeerClient({
+    storage: { read: async () => clientStore, write: async (d) => { clientStore = d } },
+    getOwnServerId: () => 'different-viz-id',
+    applyCookies: async () => 0,
+    onState: () => undefined,
+    onCommand: () => undefined,
+    onTarget: () => undefined,
+    onVizSub: (wanted) => clientVizSubs.push(wanted),
+    onVizFrame: (bins, wave) => clientReceivedFrames.push({ bins, wave })
+  })
+
+  try {
+    await client.init({ mdns: false })
+    await client.pairUri(`modernmusic://remote?hosts=127.0.0.1&port=${info.port}&code=135790&id=${info.serverId}&name=Main`)
+
+    // 1. Surface controls Host and subscribes to Host visualizer audio
+    client.setRemoteVizSub(true)
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(hostVizSubs.at(-1), true)
+    assert.equal(hostServer.hasVizSubscribers(), true)
+
+    hostServer.pushVizFrame([10, 20, 30], [128, 140])
+    await new Promise((r) => setTimeout(r, 40))
+    assert.deepEqual(clientReceivedFrames.at(-1), { bins: [10, 20, 30], wave: [128, 140] })
+
+    // 2. Host hands playback with position & queue to Surface and views Surface visualizer audio
+    const snap: RemotePlaybackSnapshot = {
+      status: 'playing',
+      queue: [{ uid: 'q1', track: { videoId: 'dQw4w9WgXcQ', title: 'Song', artists: [{ name: 'Artist' }] } }],
+      index: 0,
+      time: 64.5,
+      duration: 200,
+      loaded: 0.4,
+      volume: 80,
+      muted: false,
+      shuffle: false,
+      repeat: 'off',
+      autoplay: true,
+      rate: 1,
+      ad: false,
+      sleepUntil: null,
+      sleepTrackEnd: false,
+      updatedAt: Date.now()
+    }
+    hostServer.selectTarget('surface-viz', snap)
+    hostServer.setControllerVizSub('surface-viz', true)
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(clientVizSubs.at(-1), true)
+    assert.equal(client.wantsLocalViz(), true)
+
+    client.pushVizFrame([55, 66], [100, 150])
+    await new Promise((r) => setTimeout(r, 40))
+    assert.deepEqual(hostReceivedFrames.at(-1), { bins: [55, 66], wave: [100, 150] })
+
+    // 3. Surface sends queue+position back to Host via setControlMode('remote', true, handoff)
+    const surfSnap = { ...snap, time: 91.2 }
+    client.setControlMode('remote', true, surfSnap)
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(hostServer.info().activeTarget, 'desktop')
+    const loadCmd = hostCommands.at(-1)
+    assert.equal(loadCmd?.type, 'loadSnapshot')
+    if (loadCmd?.type === 'loadSnapshot') {
+      assert.equal(loadCmd.snapshot.time, 91.2)
+      assert.equal(loadCmd.snapshot.queue.length, 1)
+    }
+  } finally {
+    client.stop()
+    hostServer.stop()
+  }
+})

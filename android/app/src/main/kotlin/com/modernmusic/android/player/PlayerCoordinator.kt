@@ -1,6 +1,9 @@
 package com.modernmusic.android.player
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import com.modernmusic.android.data.AppPreferences
 import com.modernmusic.android.model.Account
 import com.modernmusic.android.model.Card
@@ -104,6 +107,8 @@ class PlayerCoordinator(
   private var extractJob: Job? = null
   private var phoneLoadJob: Job? = null
   private var lastStatePushAt = 0L
+  private var lastNetworkNudgeAt = 0L
+  private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
   init {
     engine.start()
@@ -111,6 +116,37 @@ class PlayerCoordinator(
 
     // Auto-reconnect to the most recently paired desktop if available.
     prefs.pairedDesktops.firstOrNull()?.let { remote.connect(it) }
+
+    // Keep desktop host IPs up to date from mDNS and wake reconnect immediately when Wi-Fi returns.
+    scope.launch {
+      mdns.discovered.collect { list ->
+        remote.onMdnsDiscovered(list)
+      }
+    }
+    scope.launch {
+      var prevConn = RemoteConnectionStatus.DISCONNECTED
+      remote.connectionStatus.collect { conn ->
+        if (conn == RemoteConnectionStatus.CONNECTED && prevConn != RemoteConnectionStatus.CONNECTED && _outputMode.value == OutputMode.PHONE) {
+          pushPhoneState(force = true)
+        }
+        prevConn = conn
+      }
+    }
+    runCatching {
+      val cm = appContext.getSystemService(ConnectivityManager::class.java)
+      val cb = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+          onNetworkChanged()
+        }
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+          if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            onNetworkChanged()
+          }
+        }
+      }
+      cm?.registerDefaultNetworkCallback(cb)
+      networkCallback = cb
+    }
 
     // Mirror active playback snapshot based on current OutputMode.
     scope.launch {
@@ -250,6 +286,23 @@ class PlayerCoordinator(
         delay(1000L)
         if (remote.isConnected() && _outputMode.value == OutputMode.PHONE && _phonePlayback.value.status == "playing") {
           pushPhoneState(force = true)
+        }
+      }
+    }
+
+    // Smooth 250ms UI/lyrics progress while controlling Desktop between 1s desktop state broadcasts.
+    scope.launch {
+      while (true) {
+        delay(250L)
+        if (isRemoteMode()) {
+          val cur = _playback.value
+          if (cur.status == "playing" && !cur.ad && cur.index >= 0) {
+            val step = 0.25 * (cur.rate.takeIf { it > 0 } ?: 1.0)
+            val nextTime = if (cur.duration > 0) minOf(cur.duration, cur.time + step) else cur.time + step
+            if (nextTime != cur.time) {
+              _playback.value = cur.copy(time = nextTime)
+            }
+          }
         }
       }
     }
@@ -1039,7 +1092,19 @@ class PlayerCoordinator(
     genreJob = null
   }
 
+  private fun onNetworkChanged() {
+    val now = System.currentTimeMillis()
+    if (now - lastNetworkNudgeAt < 1500L) return
+    lastNetworkNudgeAt = now
+    mdns.refresh()
+    remote.nudgeReconnect()
+  }
+
   fun shutdown() {
+    networkCallback?.let { cb ->
+      runCatching { appContext.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
+    }
+    networkCallback = null
     mdns.stop()
     remote.disconnect()
     engine.destroy()

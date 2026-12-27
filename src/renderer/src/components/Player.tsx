@@ -214,6 +214,11 @@ export function PlayerBar(): ReactNode {
   const remoteOnline = useRemote(
     (s) => (s.info?.devices.some((d) => d.connected) ?? false) || s.peer?.status === 'connected'
   )
+  const remoteTargetOnline = useRemote((s) => {
+    if (s.activeTarget === 'desktop') return true
+    if (s.activeTarget.startsWith('peer:')) return s.peer?.status === 'connected'
+    return s.info?.devices.find((d) => d.id === s.activeTarget)?.connected ?? false
+  })
   const track = item?.track
   const busy = status === 'loading' || status === 'buffering'
   const playing = status === 'playing' || busy
@@ -305,6 +310,7 @@ export function PlayerBar(): ReactNode {
             onClick={openConnect}
           >
             {remoteKind === 'desktop' ? <Monitor size={13} /> : <Smartphone size={13} />} {remoteName ?? 'Remote'}
+            {!remoteTargetOnline ? ' (reconnecting…)' : ''}
           </button>
         )}
         <button

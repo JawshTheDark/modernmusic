@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -54,6 +55,7 @@ class PlaybackService : Service() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private lateinit var session: MediaSessionCompat
   private var wakeLock: PowerManager.WakeLock? = null
+  private var wifiLock: WifiManager.WifiLock? = null
   private var foregroundStarted = false
   private var lastArtUrl: String? = null
   private var cachedArt: Bitmap? = null
@@ -74,6 +76,16 @@ class PlaybackService : Service() {
     createChannel()
     val pm = getSystemService(PowerManager::class.java)
     wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ModernMusic::PlaybackWakeLock").apply {
+      setReferenceCounted(false)
+    }
+    val wm = applicationContext.getSystemService(WifiManager::class.java)
+    @Suppress("DEPRECATION")
+    val wifiMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+    } else {
+      WifiManager.WIFI_MODE_FULL_HIGH_PERF
+    }
+    wifiLock = wm?.createWifiLock(wifiMode, "ModernMusic::PlaybackWifiLock")?.apply {
       setReferenceCounted(false)
     }
 
@@ -233,10 +245,12 @@ class PlaybackService : Service() {
   // between PlaybackService and WebView and immediately stops audio playback.
   private fun acquireWakeLock() {
     if (wakeLock?.isHeld == false) wakeLock?.acquire(60 * 60 * 1000L)
+    if (wifiLock?.isHeld == false) runCatching { wifiLock?.acquire() }
   }
 
   private fun releaseWakeLock() {
     if (wakeLock?.isHeld == true) wakeLock?.release()
+    if (wifiLock?.isHeld == true) runCatching { wifiLock?.release() }
   }
 
   private suspend fun loadBitmap(url: String): Bitmap? = withContext(Dispatchers.IO) {

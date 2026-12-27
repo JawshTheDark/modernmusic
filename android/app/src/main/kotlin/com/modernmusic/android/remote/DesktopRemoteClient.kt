@@ -5,6 +5,7 @@ import android.util.Base64
 import com.modernmusic.android.data.AppPreferences
 import com.modernmusic.android.model.AlbumDetail
 import com.modernmusic.android.model.ArtistDetail
+import com.modernmusic.android.model.DiscoveredDesktop
 import com.modernmusic.android.model.HistorySection
 import com.modernmusic.android.model.HomePage
 import com.modernmusic.android.model.LinkCookie
@@ -24,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -136,7 +139,11 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
     .connectTimeout(4, TimeUnit.SECONDS)
     .readTimeout(20, TimeUnit.SECONDS)
     .writeTimeout(15, TimeUnit.SECONDS)
-    .pingInterval(15, TimeUnit.SECONDS)
+    .build()
+  private val wsHttp = http.newBuilder()
+    .connectTimeout(2500, TimeUnit.MILLISECONDS)
+    .readTimeout(0, TimeUnit.MILLISECONDS)
+    .pingInterval(8, TimeUnit.SECONDS)
     .build()
 
   private val _connectionStatus = MutableStateFlow(RemoteConnectionStatus.DISCONNECTED)
@@ -168,9 +175,12 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
   private val _phoneCommands = MutableSharedFlow<RemoteCommand>(extraBufferCapacity = 64)
   val phoneCommands: SharedFlow<RemoteCommand> = _phoneCommands.asSharedFlow()
 
-  private var desiredDesktop: PairedDesktop? = null
-  private var activeWs: WebSocket? = null
+  @Volatile private var desiredDesktop: PairedDesktop? = null
+  @Volatile private var activeWs: WebSocket? = null
   private var connectJob: Job? = null
+  private val reconnectWake = Channel<Unit>(Channel.CONFLATED)
+  private val pendingLock = Any()
+  private val pendingCommands = mutableListOf<RemoteCommand>()
 
   fun isConnected(): Boolean = _connectionStatus.value == RemoteConnectionStatus.CONNECTED && activeWs != null
 
@@ -263,16 +273,42 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
     connectJob = scope.launch {
       var attempt = 0
       while (isActive && desiredDesktop?.serverId == desktop.serverId) {
+        val current = desiredDesktop ?: break
+        _connectedDesktop.value = current
         _connectionStatus.value = if (attempt == 0) RemoteConnectionStatus.CONNECTING else RemoteConnectionStatus.RECONNECTING
-        val connected = openFirstReachableWs(desktop)
-        if (!connected && isActive) {
+        val connected = openFirstReachableWs(current)
+        if (!connected && isActive && desiredDesktop?.serverId == desktop.serverId) {
           attempt++
           val backoff = (1000L * (1L shl minOf(attempt, 3))).coerceAtMost(8000L)
-          delay(backoff)
+          withTimeoutOrNull(backoff) { reconnectWake.receive() }
         } else {
           break
         }
       }
+    }
+  }
+
+  fun nudgeReconnect() {
+    reconnectWake.trySend(Unit)
+    val desktop = desiredDesktop ?: return
+    if (activeWs == null && connectJob?.isActive != true) {
+      connect(desktop)
+    }
+  }
+
+  fun onMdnsDiscovered(list: List<DiscoveredDesktop>) {
+    val target = desiredDesktop ?: return
+    val hit = list.find { it.serverId == target.serverId } ?: return
+    val alreadyPrimary = target.hosts.firstOrNull() == hit.host && target.port == hit.port
+    if (!alreadyPrimary) {
+      val updated = updateDesktopHosts(target, hit.host, hit.port)
+      desiredDesktop = updated
+      if (_connectedDesktop.value?.serverId == updated.serverId) {
+        _connectedDesktop.value = updated
+      }
+    }
+    if (activeWs == null) {
+      nudgeReconnect()
     }
   }
 
@@ -287,7 +323,8 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
   }
 
   private suspend fun openFirstReachableWs(desktop: PairedDesktop): Boolean {
-    for (host in desktop.hosts) {
+    val ordered = (listOfNotNull(_activeHost.value) + desktop.hosts).distinct()
+    for (host in ordered) {
       val ok = tryConnectWs(desktop, host)
       if (ok) return true
     }
@@ -302,7 +339,7 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
     var opened = false
     var unauthorized = false
 
-    val ws = http.newWebSocket(req, object : WebSocketListener() {
+    val ws = wsHttp.newWebSocket(req, object : WebSocketListener() {
       override fun onOpen(webSocket: WebSocket, response: Response) {
         opened = true
         activeWs = webSocket
@@ -329,11 +366,13 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
         if (wasActive) {
           activeWs = null
           _activeHost.value = null
-          _connectionStatus.value = RemoteConnectionStatus.DISCONNECTED
+          _connectionStatus.value =
+            if (!unauthorized && desiredDesktop?.serverId == desktop.serverId) RemoteConnectionStatus.RECONNECTING
+            else RemoteConnectionStatus.DISCONNECTED
         }
         synchronized(gate) { settled = true; gate.notifyAll() }
         if (wasActive && !unauthorized && desiredDesktop?.serverId == desktop.serverId) {
-          scheduleReconnect(desktop)
+          scheduleReconnect(desiredDesktop ?: desktop)
         }
       }
 
@@ -352,22 +391,25 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
         if (wasActive) {
           activeWs = null
           _activeHost.value = null
-          _connectionStatus.value = RemoteConnectionStatus.DISCONNECTED
+          _connectionStatus.value =
+            if (!unauthorized && code != 1000 && desiredDesktop?.serverId == desktop.serverId) RemoteConnectionStatus.RECONNECTING
+            else RemoteConnectionStatus.DISCONNECTED
         }
         synchronized(gate) { settled = true; gate.notifyAll() }
         if (wasActive && !unauthorized && code != 1000 && desiredDesktop?.serverId == desktop.serverId) {
-          scheduleReconnect(desktop)
+          scheduleReconnect(desiredDesktop ?: desktop)
         }
       }
     })
 
     synchronized(gate) {
-      if (!settled) gate.wait(4500L)
+      if (!settled) gate.wait(3000L)
     }
     if (!opened) {
       ws.cancel()
       if (unauthorized) {
         desiredDesktop = null
+        synchronized(pendingLock) { pendingCommands.clear() }
         _connectedDesktop.value = null
         _connectionStatus.value = RemoteConnectionStatus.DISCONNECTED
         return@withContext true
@@ -379,15 +421,17 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
   private fun scheduleReconnect(desktop: PairedDesktop) {
     connectJob?.cancel()
     connectJob = scope.launch {
-      delay(1500L)
-      if (isActive && desiredDesktop?.serverId == desktop.serverId && activeWs == null) {
-        connect(desktop)
+      withTimeoutOrNull(1200L) { reconnectWake.receive() }
+      val latest = desiredDesktop ?: return@launch
+      if (isActive && latest.serverId == desktop.serverId && activeWs == null) {
+        connect(latest)
       }
     }
   }
 
   fun disconnect() {
     desiredDesktop = null
+    synchronized(pendingLock) { pendingCommands.clear() }
     connectJob?.cancel()
     activeWs?.close(1000, "user disconnected")
     activeWs = null
@@ -411,6 +455,7 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
         obj["meta"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.let { el ->
           runCatching { json.decodeFromJsonElement<RemoteMetaSnapshot>(el) }.getOrNull()?.let { _desktopMeta.value = it }
         }
+        flushPendingCommands()
       }
       "desktop_state" -> {
         obj["state"]?.let { el ->
@@ -446,10 +491,53 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
   }
 
   fun sendDesktopCommand(command: RemoteCommand): Boolean {
-    val ws = activeWs ?: return false
-    val cmdEl = json.encodeToString(command)
-    val payload = "{\"type\":\"desktop_command\",\"command\":$cmdEl}"
-    return ws.send(payload)
+    val ws = activeWs
+    if (ws != null) {
+      val cmdEl = json.encodeToString(command)
+      val payload = "{\"type\":\"desktop_command\",\"command\":$cmdEl}"
+      if (ws.send(payload)) return true
+    }
+    if (desiredDesktop != null) {
+      enqueuePendingCommand(command)
+      nudgeReconnect()
+      return true
+    }
+    return false
+  }
+
+  private fun enqueuePendingCommand(command: RemoteCommand) {
+    synchronized(pendingLock) {
+      if (command is RemoteCommand.ClearQueue) {
+        pendingCommands.clear()
+        pendingCommands.add(command)
+        return
+      }
+      val last = pendingCommands.lastOrNull()
+      val coalesce = (command is RemoteCommand.Seek && last is RemoteCommand.Seek) ||
+        (command is RemoteCommand.Volume && last is RemoteCommand.Volume) ||
+        (command is RemoteCommand.Rate && last is RemoteCommand.Rate)
+      if (coalesce) {
+        pendingCommands[pendingCommands.lastIndex] = command
+      } else {
+        pendingCommands.add(command)
+        if (pendingCommands.size > 16) pendingCommands.removeAt(0)
+      }
+    }
+  }
+
+  private fun flushPendingCommands() {
+    val ws = activeWs ?: return
+    val batch = synchronized(pendingLock) {
+      if (pendingCommands.isEmpty()) emptyList()
+      else pendingCommands.toList().also { pendingCommands.clear() }
+    }
+    for (cmd in batch) {
+      val cmdEl = json.encodeToString(cmd)
+      if (!ws.send("{\"type\":\"desktop_command\",\"command\":$cmdEl}")) {
+        enqueuePendingCommand(cmd)
+        break
+      }
+    }
   }
 
   fun pushPhoneState(snapshot: RemotePlaybackSnapshot) {

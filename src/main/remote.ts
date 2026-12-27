@@ -64,6 +64,8 @@ export interface RemoteServerDeps {
   onTarget: (target: 'desktop' | string, deviceName?: string, handoff?: boolean) => void
   onPhonePlayback: (deviceId: string, state: RemotePlaybackSnapshot) => void
   onSyncPrompt: (deviceId: string, deviceName: string) => void
+  onVizSub?: (wanted: boolean) => void
+  onVizFrame?: (bins: number[] | null, wave?: number[] | null) => void
   disconnectGraceMs?: number
 }
 
@@ -100,6 +102,11 @@ export class RemoteServer {
   private readonly syncWaiters = new Map<string, Array<(allow: boolean) => void>>()
   private readonly disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly staleTargetDevices = new Set<string>()
+  private readonly pendingCommands = new Map<string, RemoteCommand[]>()
+  private readonly lastTargetLeftAt = new Map<string, number>()
+  private readonly vizSubscribers = new Set<string>()
+  private activeControllerVizTarget: string | null = null
+  private lastVizSentAt = 0
   private readonly graceMs: number
 
   private desktopState: RemotePlaybackSnapshot | null = null
@@ -121,6 +128,67 @@ export class RemoteServer {
   private clearAllDisconnectTimers(): void {
     for (const timer of this.disconnectTimers.values()) clearTimeout(timer)
     this.disconnectTimers.clear()
+    this.pendingCommands.clear()
+    this.lastTargetLeftAt.clear()
+    const hadViz = this.vizSubscribers.size > 0
+    this.vizSubscribers.clear()
+    this.activeControllerVizTarget = null
+    if (hadViz) this.deps.onVizSub?.(false)
+  }
+
+  hasVizSubscribers(): boolean {
+    return this.vizSubscribers.size > 0
+  }
+
+  pushVizFrame(bins: number[] | null, wave?: number[] | null): void {
+    if (this.vizSubscribers.size === 0) return
+    const now = Date.now()
+    if (now - this.lastVizSentAt < 30) return
+    this.lastVizSentAt = now
+    const raw = JSON.stringify({ type: 'viz_frame', bins, wave: wave ?? null })
+    for (const id of this.vizSubscribers) {
+      this.sockets.get(id)?.sendText(raw)
+    }
+  }
+
+  setControllerVizSub(deviceId: string | null, enabled: boolean): void {
+    const next = enabled ? deviceId : null
+    if (this.activeControllerVizTarget && this.activeControllerVizTarget !== next) {
+      this.sockets.get(this.activeControllerVizTarget)?.sendJson({ type: 'viz_sub', enabled: false })
+    }
+    this.activeControllerVizTarget = next
+    if (next) {
+      this.sockets.get(next)?.sendJson({ type: 'viz_sub', enabled: true })
+    }
+  }
+
+  private noteTargetSwitch(prevTarget: string, nextTarget: string): void {
+    if (prevTarget === nextTarget) return
+    if (prevTarget !== 'desktop') {
+      this.clearDisconnectTimer(prevTarget)
+      this.pendingCommands.delete(prevTarget)
+      this.lastTargetLeftAt.set(prevTarget, Date.now())
+      if (!this.sockets.has(prevTarget)) {
+        this.staleTargetDevices.add(prevTarget)
+      }
+    }
+    this.clearDisconnectTimer(nextTarget)
+  }
+
+  private enqueuePendingCommand(deviceId: string, command: RemoteCommand): void {
+    if (command.type === 'clearQueue') {
+      this.pendingCommands.set(deviceId, [command])
+      return
+    }
+    const list = [...(this.pendingCommands.get(deviceId) ?? [])]
+    const last = list.at(-1)
+    if (last && (command.type === 'seek' || command.type === 'volume' || command.type === 'rate') && last.type === command.type) {
+      list[list.length - 1] = command
+    } else {
+      list.push(command)
+      if (list.length > 16) list.shift()
+    }
+    this.pendingCommands.set(deviceId, list)
   }
 
   async init(): Promise<void> {
@@ -269,6 +337,14 @@ export class RemoteServer {
   async unpair(deviceId: string): Promise<RemoteInfo> {
     this.clearDisconnectTimer(deviceId)
     this.staleTargetDevices.delete(deviceId)
+    this.pendingCommands.delete(deviceId)
+    this.lastTargetLeftAt.delete(deviceId)
+    if (this.vizSubscribers.delete(deviceId)) {
+      this.deps.onVizSub?.(this.vizSubscribers.size > 0)
+    }
+    if (this.activeControllerVizTarget === deviceId) {
+      this.activeControllerVizTarget = null
+    }
     this.state.devices = this.state.devices.filter((d) => d.id !== deviceId)
     const ws = this.sockets.get(deviceId)
     if (ws) {
@@ -290,7 +366,9 @@ export class RemoteServer {
     if (target !== 'desktop' && !this.sockets.has(target)) {
       throw new Error('That device is not connected right now')
     }
+    const prevTarget = this.activeTarget
     this.activeTarget = target
+    this.noteTargetSwitch(prevTarget, target)
     const deviceName = target === 'desktop' ? undefined : this.state.devices.find((d) => d.id === target)?.name
     for (const [id, ws] of this.sockets) {
       ws.sendJson({
@@ -307,8 +385,12 @@ export class RemoteServer {
 
   sendCommandToDevice(deviceId: string, command: RemoteCommand): void {
     const ws = this.sockets.get(deviceId)
-    if (!ws) throw new Error('Phone is not connected')
-    ws.sendJson({ type: 'phone_command', command })
+    if (ws && ws.sendJson({ type: 'phone_command', command })) return
+    if (this.activeTarget === deviceId) {
+      this.enqueuePendingCommand(deviceId, command)
+      return
+    }
+    throw new Error('Phone is not connected')
   }
 
   pushDesktopState(state: RemotePlaybackSnapshot): void {
@@ -426,18 +508,36 @@ export class RemoteServer {
       if (this.activeTarget === device.id || this.activeTarget !== 'desktop' || stale || desktopPlaying) {
         live.sendJson({ type: 'target_changed', activeTarget: this.activeTarget, handoff: null })
       }
+      if (this.activeTarget === device.id) {
+        const queued = this.pendingCommands.get(device.id)
+        if (queued?.length) {
+          this.pendingCommands.delete(device.id)
+          for (const cmd of queued) {
+            if (!live.sendJson({ type: 'phone_command', command: cmd })) break
+          }
+        }
+      } else {
+        this.pendingCommands.delete(device.id)
+      }
+      if (this.activeControllerVizTarget === device.id) {
+        live.sendJson({ type: 'viz_sub', enabled: true })
+      }
     })
     const ws = WsConnection.upgrade(req, socket, head, {
       onText: (raw) => this.handleWsMessage(device, raw),
       onClose: () => {
         if (this.sockets.get(device.id) === wsRef) {
           this.sockets.delete(device.id)
+          if (this.vizSubscribers.delete(device.id)) {
+            this.deps.onVizSub?.(this.vizSubscribers.size > 0)
+          }
           if (this.activeTarget === device.id) {
             this.staleTargetDevices.add(device.id)
             this.clearDisconnectTimer(device.id)
             const timer = setTimeout(() => {
               this.disconnectTimers.delete(device.id)
               if (!this.sockets.has(device.id) && this.activeTarget === device.id) {
+                this.pendingCommands.delete(device.id)
                 this.phonePlayback.delete(device.id)
                 if (this.desktopState && (this.desktopState.status === 'playing' || this.desktopState.status === 'loading' || this.desktopState.status === 'buffering')) {
                   this.desktopState = { ...this.desktopState, status: 'paused' }
@@ -450,6 +550,11 @@ export class RemoteServer {
             timer.unref?.()
             this.disconnectTimers.set(device.id, timer)
           } else {
+            const leftAt = this.lastTargetLeftAt.get(device.id) ?? 0
+            if (leftAt > 0 && wsRef && wsRef.lastActivity() < leftAt) {
+              this.staleTargetDevices.add(device.id)
+            }
+            this.pendingCommands.delete(device.id)
             this.phonePlayback.delete(device.id)
           }
           this.emitInfo()
@@ -505,7 +610,9 @@ export class RemoteServer {
           : want !== 'desktop' && msg.transfer === true
             ? (this.desktopState ?? undefined)
             : undefined
+      const prevTarget = this.activeTarget
       this.activeTarget = want
+      this.noteTargetSwitch(prevTarget, want)
       for (const [id, ws] of this.sockets) {
         ws.sendJson({ type: 'target_changed', activeTarget: want, handoff: id === want ? (handoff ?? null) : null })
       }
@@ -514,6 +621,18 @@ export class RemoteServer {
         this.deps.onCommand(device.id, device.name, { type: 'loadSnapshot', snapshot: handoff, autoplay: handoff.status === 'playing' || handoff.status === 'loading' })
       }
       this.emitInfo()
+      return
+    }
+    if (type === 'viz_sub') {
+      if (msg.enabled === true) this.vizSubscribers.add(device.id)
+      else this.vizSubscribers.delete(device.id)
+      this.deps.onVizSub?.(this.vizSubscribers.size > 0)
+      return
+    }
+    if (type === 'viz_frame' && this.activeTarget === device.id) {
+      const bins = Array.isArray(msg.bins) ? (msg.bins as unknown[]).slice(0, 128).map((n) => (typeof n === 'number' ? n : 0)) : null
+      const wave = Array.isArray(msg.wave) ? (msg.wave as unknown[]).slice(0, 512).map((n) => (typeof n === 'number' ? n : 0)) : null
+      this.deps.onVizFrame?.(bins, wave)
     }
   }
 

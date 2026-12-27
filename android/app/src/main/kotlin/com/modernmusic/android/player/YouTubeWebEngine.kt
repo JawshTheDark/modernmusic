@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -87,6 +88,16 @@ class YouTubeWebEngine(
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
           val host = request?.url?.host.orEmpty()
           return !(host.endsWith("youtube.com") || host.endsWith("google.com") || host.endsWith("googleusercontent.com") || host.endsWith("gstatic.com"))
+        }
+
+        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+          _pageState.value = EnginePageState(ready = false, loggedIn = false)
+          if (webView === view) {
+            webView = null
+          }
+          runCatching { view?.destroy() }
+          mainHandler.postDelayed({ start() }, 500L)
+          return true
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
@@ -318,6 +329,7 @@ private const val INJECT_SCRIPT = """
   let lastProgress = Date.now();
   let retries = 0;
   let rate = 1;
+  let wantSeek = 0;
   let alias = null;
   let before = null;
   let seen = false;
@@ -363,6 +375,18 @@ private const val INJECT_SCRIPT = """
     const p = getPlayer();
     if (!p) return;
     const videoId = reportId(p);
+    if (state === 1 && wantSeek > 2 && (!videoId || videoId === current || videoId === alias)) {
+      const targetSeek = wantSeek;
+      wantSeek = 0;
+      const curPos = p.getCurrentTime() || 0;
+      if (Math.abs(curPos - targetSeek) > 3) {
+        try {
+          p.seekTo(targetSeek, true);
+          lastTime = targetSeek;
+          lastProgress = Date.now();
+        } catch (e) {}
+      }
+    }
     emit('state', { state, videoId, time: p.getCurrentTime() || 0, duration: p.getDuration() || 0 });
     if (state === 1) {
       retries = 0;
@@ -400,9 +424,10 @@ private const val INJECT_SCRIPT = """
       try { p.pauseVideo(); } catch (e) {}
     }
     if (current && (state === 1 || state === 3 || time !== lastTime || ad !== lastAd)) {
+      const shownTime = wantSeek > 2 && !ad && time < 2 && (state === -1 || state === 3 || state === 5) ? wantSeek : time;
       emit('tick', {
         state,
-        time,
+        time: shownTime,
         duration: p.getDuration() || 0,
         loaded: p.getVideoLoadedFraction() || 0,
         ad,
@@ -418,7 +443,7 @@ private const val INJECT_SCRIPT = """
     } else if (Date.now() - lastProgress > 12000 && retries < 2 && current) {
       retries++;
       lastProgress = Date.now();
-      p.loadVideoById(current, time > 2 ? time : 0);
+      p.loadVideoById(current, wantSeek > 2 ? wantSeek : (time > 2 ? time : 0));
     }
     lastTime = time;
     lastAd = ad;
@@ -452,10 +477,11 @@ private const val INJECT_SCRIPT = """
       current = videoId;
       loadSeq++;
       wantPlay = !!autoplay;
+      wantSeek = Number(start) || 0;
       retries = 0;
       lastProgress = Date.now();
-      if (autoplay) p.loadVideoById(videoId, start || 0);
-      else p.cueVideoById(videoId, start || 0);
+      if (autoplay) p.loadVideoById(videoId, wantSeek);
+      else p.cueVideoById(videoId, wantSeek);
       if (rate !== 1) { try { p.setPlaybackRate(rate); } catch (e) {} }
       return true;
     },
@@ -476,6 +502,7 @@ private const val INJECT_SCRIPT = """
     seek(seconds) {
       const p = getPlayer();
       if (!p) return;
+      wantSeek = 0;
       lastProgress = Date.now();
       p.seekTo(seconds, true);
     },
@@ -504,6 +531,7 @@ private const val INJECT_SCRIPT = """
       before = null;
       strayAt = 0;
       retries = 0;
+      wantSeek = 0;
       wantPlay = false;
       if (p) {
         try { p.pauseVideo(); } catch (e) {}
