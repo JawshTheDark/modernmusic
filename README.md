@@ -8,7 +8,7 @@
 
 Desktop (Electron + React) · Companion Android App (Kotlin + Jetpack Compose) · Browser Link Extensions (Chrome, Edge, Brave, Firefox)
 
-[**Download the latest release**](https://github.com/JawshTheDark/modernmusic/releases/latest)
+[**Download the latest release**](https://github.com/JawshTheDark/modernmusic/releases/latest) · [**Wiki & Guides**](https://github.com/JawshTheDark/modernmusic/wiki)
 
 </div>
 
