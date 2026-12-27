@@ -32,8 +32,14 @@ export class WsConnection {
   ) {
     socket.on('data', (chunk: Buffer) => this.onData(chunk))
     socket.on('close', () => this.cleanup())
-    socket.on('error', () => this.cleanup())
-    socket.on('end', () => this.cleanup())
+    socket.on('error', () => {
+      this.cleanup()
+      this.socket.destroy()
+    })
+    socket.on('end', () => {
+      this.cleanup()
+      this.socket.end()
+    })
     this.pingTimer = setInterval(() => {
       if (this.closed) return
       if (Date.now() - this.lastPong > 45_000) {
@@ -42,6 +48,7 @@ export class WsConnection {
       }
       this.sendFrame(0x9, Buffer.alloc(0))
     }, 15_000)
+    this.pingTimer.unref?.()
   }
 
   static upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, handlers: WebSocketHandlers): WsConnection | null {

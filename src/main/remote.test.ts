@@ -105,7 +105,7 @@ async function openTestWs(port: number, deviceId: string, token: string): Promis
             }
             socket.write(Buffer.concat([header, mask, masked]))
           },
-          close: () => socket.end()
+          close: () => socket.destroy()
         })
       } else {
         drainFrames()
@@ -420,5 +420,104 @@ test('RemotePeerClient pairs desktop-to-desktop, controls host, proxies YtApi, a
   } finally {
     client.stop()
     hostServer.stop()
+  }
+})
+
+test('RemoteServer preserves active target across brief WS drop and reconciles stale target after grace timeout', async () => {
+  let stored: unknown = {
+    enabled: true,
+    serverId: 'testgrace01',
+    code: '112233',
+    allowSessionSync: false,
+    devices: []
+  }
+  const targets: string[] = []
+  const remote = new RemoteServer({
+    storage: { read: async () => stored, write: async (d) => { stored = d } },
+    getYt: () => null,
+    getCookies: async () => [],
+    lookupLyrics: async () => null,
+    lookupShare: async () => ({ host: 'music.youtube.com', path: '/watch' }),
+    onInfo: () => undefined,
+    onCommand: () => undefined,
+    onTarget: (target) => targets.push(target),
+    onPhonePlayback: () => undefined,
+    onSyncPrompt: () => undefined,
+    disconnectGraceMs: 90
+  })
+
+  await remote.init()
+  const port = remote.info().port
+  const base = `http://127.0.0.1:${port}`
+
+  try {
+    const ping = (await fetch(`${base}/api/ping`).then((r) => r.json())) as { nonce: string }
+    const cnonce = 'grace-nonce'
+    const confirm = (await fetch(`${base}/api/pair/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nonce: ping.nonce,
+        cnonce,
+        cmac: hmac('112233', `${cnonce}.${ping.nonce}`),
+        deviceId: 'phone-grace',
+        deviceName: 'Pixel',
+        platform: 'android'
+      })
+    }).then((r) => r.json())) as { token: string }
+
+    const snap: RemotePlaybackSnapshot = {
+      status: 'playing',
+      queue: [{ uid: 'g1', track: { videoId: 'dQw4w9WgXcQ', title: 'Track', artists: [{ name: 'Artist' }] } }],
+      index: 0,
+      time: 5,
+      duration: 180,
+      loaded: 0.5,
+      volume: 80,
+      muted: false,
+      shuffle: false,
+      repeat: 'off',
+      autoplay: true,
+      rate: 1,
+      ad: false,
+      sleepUntil: null,
+      sleepTrackEnd: false,
+      updatedAt: Date.now()
+    }
+
+    // Brief disconnect (< 90ms): activeTarget stays on phone and reconnect keeps phone active
+    let ws1 = await openTestWs(port, 'phone-grace', confirm.token)
+    await ws1.nextJson() // hello
+    remote.selectTarget('phone-grace', snap)
+    await ws1.nextJson() // target_changed
+    ws1.close()
+
+    await new Promise((r) => setTimeout(r, 25))
+    assert.equal(remote.info().activeTarget, 'phone-grace')
+
+    let ws2 = await openTestWs(port, 'phone-grace', confirm.token)
+    const hello2 = await ws2.nextJson()
+    assert.equal(hello2.type, 'hello')
+    assert.equal(hello2.activeTarget, 'phone-grace')
+    const sync2 = await ws2.nextJson()
+    assert.equal(sync2.type, 'target_changed')
+    assert.equal(sync2.activeTarget, 'phone-grace')
+
+    // Longer disconnect (> 90ms): reverts to desktop and notifies phone on next reconnect
+    ws2.close()
+    await new Promise((r) => setTimeout(r, 140))
+    assert.equal(remote.info().activeTarget, 'desktop')
+    assert.equal(targets.at(-1), 'desktop')
+
+    const ws3 = await openTestWs(port, 'phone-grace', confirm.token)
+    const hello3 = await ws3.nextJson()
+    assert.equal(hello3.type, 'hello')
+    assert.equal(hello3.activeTarget, 'desktop')
+    const sync3 = await ws3.nextJson()
+    assert.equal(sync3.type, 'target_changed')
+    assert.equal(sync3.activeTarget, 'desktop')
+    ws3.close()
+  } finally {
+    remote.stop()
   }
 })

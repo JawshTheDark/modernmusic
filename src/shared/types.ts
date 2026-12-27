@@ -181,7 +181,7 @@ export type AppEvent =
   | { type: 'tick'; state: number; time: number; duration: number; loaded: number; ad: boolean; videoId?: string }
   | { type: 'ended'; videoId?: string }
   | { type: 'error'; code: number; videoId?: string }
-  | { type: 'media'; action: 'next' | 'prev' | 'playpause' }
+  | { type: 'media'; action: 'next' | 'prev' | 'playpause' | 'play' | 'pause' }
   | { type: 'audio'; bins: number[] | null; wave?: number[] | null }
   | { type: 'web'; visible: boolean }
   | { type: 'linked' }

@@ -214,8 +214,8 @@
       }
       ms.setActionHandler('nexttrack', () => emit('media', { action: 'next' }))
       ms.setActionHandler('previoustrack', () => emit('media', { action: 'prev' }))
-      ms.setActionHandler('play', () => api.play())
-      ms.setActionHandler('pause', () => api.pause())
+      ms.setActionHandler('play', () => emit('media', { action: 'play' }))
+      ms.setActionHandler('pause', () => emit('media', { action: 'pause' }))
     } catch (e) {
       /* media session unavailable */
     }
@@ -264,6 +264,21 @@
     const time = p.getCurrentTime() || 0
     const ad = isAd(p)
     checkSong(p, state, time, ad)
+    if (!wantPlay && !current && (state === 1 || state === 3)) {
+      try {
+        p.pauseVideo()
+        p.stopVideo()
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    if (!wantPlay && current && !ad && state === 1 && Date.now() - askedAt > 1500) {
+      try {
+        p.pauseVideo()
+      } catch (e) {
+        /* ignore */
+      }
+    }
     if (current && (state === 1 || state === 3 || time !== lastTime || ad !== lastAd)) {
       emit('tick', {
         state,
@@ -350,6 +365,7 @@
       const p = getPlayer()
       if (!p) return
       wantPlay = false
+      askedAt = Date.now()
       p.pauseVideo()
     },
     seek(seconds) {
@@ -406,8 +422,28 @@
     stop() {
       const p = getPlayer()
       current = null
+      alias = null
+      before = null
+      strayAt = 0
+      retries = 0
       wantPlay = false
-      if (p) p.stopVideo()
+      if (p) {
+        try {
+          p.pauseVideo()
+        } catch (e) {
+          /* ignore */
+        }
+        try {
+          p.stopVideo()
+        } catch (e) {
+          /* ignore */
+        }
+      }
+      try {
+        if (navigator.mediaSession) navigator.mediaSession.playbackState = 'none'
+      } catch (e) {
+        /* ignore */
+      }
     },
     async request(endpoint, body, query) {
       const cfg = window.ytcfg

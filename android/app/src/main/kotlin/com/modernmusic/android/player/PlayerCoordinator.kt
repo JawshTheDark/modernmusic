@@ -102,6 +102,7 @@ class PlayerCoordinator(
   private var sleepJob: Job? = null
   private var genreJob: Job? = null
   private var extractJob: Job? = null
+  private var phoneLoadJob: Job? = null
   private var lastStatePushAt = 0L
 
   init {
@@ -179,8 +180,11 @@ class PlayerCoordinator(
         val cur = _phonePlayback.value
         val item = cur.queue.getOrNull(cur.index)
         if (item != null && _outputMode.value == OutputMode.PHONE) {
-          scope.launch {
+          engine.setRemoteSilenced(false)
+          phoneLoadJob?.cancel()
+          phoneLoadJob = scope.launch {
             runCatching {
+              if (_outputMode.value != OutputMode.PHONE) return@launch
               engine.volume(cur.volume)
               if (cur.muted) engine.mute(true)
               if (cur.rate != 1.0) engine.rate(cur.rate)
@@ -188,6 +192,8 @@ class PlayerCoordinator(
               engine.load(item.track.videoId, cur.time, play)
             }
           }
+        } else if (_outputMode.value != OutputMode.PHONE) {
+          engine.setRemoteSilenced(true)
         }
       }
     }
@@ -196,6 +202,7 @@ class PlayerCoordinator(
     scope.launch {
       remote.targetEvents.collect { evt ->
         if (evt.activeTarget == prefs.deviceId) {
+          engine.setRemoteSilenced(false)
           _outputMode.value = OutputMode.PHONE
           val handoff = evt.handoff
           if (handoff != null && handoff.queue.isNotEmpty()) {
@@ -203,11 +210,14 @@ class PlayerCoordinator(
             toast("Playing on ${prefs.deviceName}")
           }
           pushPhoneState(force = true)
-        } else if (evt.activeTarget == "desktop") {
-          if (_outputMode.value == OutputMode.PHONE) {
-            pausePhoneSilently()
+        } else {
+          pausePhoneSilently()
+          if (_outputMode.value != OutputMode.DESKTOP) {
             _outputMode.value = OutputMode.DESKTOP
-            toast("Controlling ${remote.connectedDesktop.value?.serverName ?: "Desktop"}")
+            toast(
+              if (evt.activeTarget == "desktop") "Controlling ${remote.connectedDesktop.value?.serverName ?: "Desktop"}"
+              else "Playing on another device"
+            )
           }
         }
       }
@@ -322,6 +332,7 @@ class PlayerCoordinator(
   }
 
   fun switchToPhone(transferPlayback: Boolean = true) {
+    engine.setRemoteSilenced(false)
     if (!remote.isConnected()) {
       _outputMode.value = OutputMode.PHONE
       return
@@ -334,11 +345,14 @@ class PlayerCoordinator(
   }
 
   private fun pausePhoneSilently() {
+    phoneLoadJob?.cancel()
+    phoneLoadJob = null
     val cur = _phonePlayback.value
     if (cur.status == "playing" || cur.status == "loading" || cur.status == "buffering") {
       _phonePlayback.value = cur.copy(status = "paused", updatedAt = System.currentTimeMillis())
-      scope.launch { runCatching { engine.pause() } }
     }
+    engine.setRemoteSilenced(true)
+    scope.launch { runCatching { engine.pause() } }
   }
 
   // ---- Public Playback Actions (routes to Desktop OR Phone seamlessly!) ----
@@ -467,6 +481,7 @@ class PlayerCoordinator(
     }
     val cur = _phonePlayback.value
     if (cur.queue.getOrNull(cur.index) == null) return
+    engine.setRemoteSilenced(false)
     PlaybackService.ensureStarted(appContext)
     if (cur.duration > 0 && cur.time >= cur.duration - 0.5) {
       startPhoneIndex(cur.queue, cur.index)
@@ -749,8 +764,10 @@ class PlayerCoordinator(
     atSeconds: Double = 0.0,
     hintDuration: Double = 0.0
   ) {
+    if (_outputMode.value != OutputMode.PHONE) return
     val item = queue.getOrNull(index) ?: return
     countedUid = null
+    engine.setRemoteSilenced(false)
     if (autoplay) PlaybackService.ensureStarted(appContext)
     val dur = (item.track.duration?.toDouble() ?: 0.0).takeIf { it > 0 } ?: hintDuration
     _phonePlayback.value = _phonePlayback.value.copy(
@@ -763,8 +780,10 @@ class PlayerCoordinator(
       ad = false,
       updatedAt = System.currentTimeMillis()
     )
-    scope.launch {
+    phoneLoadJob?.cancel()
+    phoneLoadJob = scope.launch {
       runCatching {
+        if (_outputMode.value != OutputMode.PHONE) return@launch
         engine.load(item.track.videoId, atSeconds, autoplay)
       }.onFailure {
         toast(it.message ?: "Could not play track")
@@ -821,9 +840,15 @@ class PlayerCoordinator(
   }
 
   private fun executeCommandOnPhone(cmd: RemoteCommand) {
-    // Temporarily execute against Phone directly (Desktop is instructing the Phone).
     if (_outputMode.value != OutputMode.PHONE) {
-      _outputMode.value = OutputMode.PHONE
+      if (cmd is RemoteCommand.LoadSnapshot) {
+        engine.setRemoteSilenced(false)
+        _outputMode.value = OutputMode.PHONE
+      } else {
+        return
+      }
+    } else {
+      engine.setRemoteSilenced(false)
     }
     when (cmd) {
       is RemoteCommand.Toggle -> {

@@ -64,6 +64,7 @@ export interface RemoteServerDeps {
   onTarget: (target: 'desktop' | string, deviceName?: string, handoff?: boolean) => void
   onPhonePlayback: (deviceId: string, state: RemotePlaybackSnapshot) => void
   onSyncPrompt: (deviceId: string, deviceName: string) => void
+  disconnectGraceMs?: number
 }
 
 const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex')
@@ -97,12 +98,30 @@ export class RemoteServer {
   private readonly sockets = new Map<string, WsConnection>()
   private readonly phonePlayback = new Map<string, RemotePlaybackSnapshot>()
   private readonly syncWaiters = new Map<string, Array<(allow: boolean) => void>>()
+  private readonly disconnectTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly staleTargetDevices = new Set<string>()
+  private readonly graceMs: number
 
   private desktopState: RemotePlaybackSnapshot | null = null
   private librarySnapshot: RemoteLibrarySnapshot | null = null
   private metaSnapshot: RemoteMetaSnapshot | null = null
 
-  constructor(private readonly deps: RemoteServerDeps) {}
+  constructor(private readonly deps: RemoteServerDeps) {
+    this.graceMs = Math.max(0, deps.disconnectGraceMs ?? 15_000)
+  }
+
+  private clearDisconnectTimer(deviceId: string): void {
+    const timer = this.disconnectTimers.get(deviceId)
+    if (timer) {
+      clearTimeout(timer)
+      this.disconnectTimers.delete(deviceId)
+    }
+  }
+
+  private clearAllDisconnectTimers(): void {
+    for (const timer of this.disconnectTimers.values()) clearTimeout(timer)
+    this.disconnectTimers.clear()
+  }
 
   async init(): Promise<void> {
     const saved = (await this.deps.storage.read()) as Partial<StoredRemote> | null
@@ -165,6 +184,7 @@ export class RemoteServer {
   }
 
   stop(): void {
+    this.clearAllDisconnectTimers()
     this.mdns?.stop()
     this.mdns = null
     for (const ws of this.sockets.values()) ws.close(1001, 'server stopped')
@@ -247,6 +267,8 @@ export class RemoteServer {
   }
 
   async unpair(deviceId: string): Promise<RemoteInfo> {
+    this.clearDisconnectTimer(deviceId)
+    this.staleTargetDevices.delete(deviceId)
     this.state.devices = this.state.devices.filter((d) => d.id !== deviceId)
     const ws = this.sockets.get(deviceId)
     if (ws) {
@@ -392,15 +414,43 @@ export class RemoteServer {
     if (old) old.close(1000, 'replaced')
 
     let wsRef: WsConnection | null = null
+    this.clearDisconnectTimer(device.id)
+    queueMicrotask(() => {
+      const live = this.sockets.get(device.id)
+      if (!live) return
+      const stale = this.staleTargetDevices.delete(device.id)
+      const desktopPlaying =
+        this.activeTarget === 'desktop' &&
+        !!this.desktopState &&
+        (this.desktopState.status === 'playing' || this.desktopState.status === 'loading' || this.desktopState.status === 'buffering')
+      if (this.activeTarget === device.id || this.activeTarget !== 'desktop' || stale || desktopPlaying) {
+        live.sendJson({ type: 'target_changed', activeTarget: this.activeTarget, handoff: null })
+      }
+    })
     const ws = WsConnection.upgrade(req, socket, head, {
       onText: (raw) => this.handleWsMessage(device, raw),
       onClose: () => {
         if (this.sockets.get(device.id) === wsRef) {
           this.sockets.delete(device.id)
-          this.phonePlayback.delete(device.id)
           if (this.activeTarget === device.id) {
-            this.activeTarget = 'desktop'
-            this.deps.onTarget('desktop')
+            this.staleTargetDevices.add(device.id)
+            this.clearDisconnectTimer(device.id)
+            const timer = setTimeout(() => {
+              this.disconnectTimers.delete(device.id)
+              if (!this.sockets.has(device.id) && this.activeTarget === device.id) {
+                this.phonePlayback.delete(device.id)
+                if (this.desktopState && (this.desktopState.status === 'playing' || this.desktopState.status === 'loading' || this.desktopState.status === 'buffering')) {
+                  this.desktopState = { ...this.desktopState, status: 'paused' }
+                }
+                this.activeTarget = 'desktop'
+                this.deps.onTarget('desktop')
+                this.emitInfo()
+              }
+            }, this.graceMs)
+            timer.unref?.()
+            this.disconnectTimers.set(device.id, timer)
+          } else {
+            this.phonePlayback.delete(device.id)
           }
           this.emitInfo()
         }

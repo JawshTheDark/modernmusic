@@ -516,6 +516,15 @@ function createWindow(): void {
     await link.start()
   })
 
+  const isLocalOutputAllowed = (): boolean =>
+    (!remote || remote.info().activeTarget === 'desktop') && (!remoteClient || !remoteClient.isRemoteControlling())
+
+  const syncOutputSilence = (): void => {
+    const allowed = isLocalOutputAllowed()
+    decks?.setRemoteSilenced(!allowed)
+    if (!allowed) void decks?.stop()
+  }
+
   remote = new RemoteServer({
     storage: {
       read: () => readStore('remote'),
@@ -541,7 +550,10 @@ function createWindow(): void {
     lookupShare: (raw) => lookupShareUrl(raw),
     onInfo: (info) => send({ type: 'remote-info', info }),
     onCommand: (deviceId, deviceName, command) => send({ type: 'remote-command', deviceId, deviceName, command }),
-    onTarget: (target, deviceName, handoff) => send({ type: 'remote-target', target, deviceName, handoff }),
+    onTarget: (target, deviceName, handoff) => {
+      syncOutputSilence()
+      send({ type: 'remote-target', target, deviceName, handoff })
+    },
     onPhonePlayback: (deviceId, state) => send({ type: 'remote-playback', deviceId, state }),
     onSyncPrompt: (deviceId, deviceName) => send({ type: 'remote-sync-prompt', deviceId, deviceName })
   })
@@ -554,9 +566,15 @@ function createWindow(): void {
     },
     getOwnServerId: () => remote?.info().serverId ?? null,
     applyCookies: async (cookies) => (player ? player.applyCookies(cookies) : 0),
-    onState: (state) => send({ type: 'peer-state', state }),
+    onState: (state) => {
+      syncOutputSilence()
+      send({ type: 'peer-state', state })
+    },
     onCommand: (deviceId, deviceName, command) => send({ type: 'remote-command', deviceId, deviceName, command }),
-    onTarget: (activeTarget, handoff) => send({ type: 'peer-target', activeTarget, handoff })
+    onTarget: (activeTarget, handoff) => {
+      syncOutputSilence()
+      send({ type: 'peer-target', activeTarget, handoff })
+    }
   })
   void remoteClient.init()
 
@@ -587,9 +605,17 @@ function registerIpc(): void {
     return fn.apply(yt, cleanArgs)
   })
 
+  const localPlaybackAllowed = (): boolean =>
+    (!remote || remote.info().activeTarget === 'desktop') && (!remoteClient || !remoteClient.isRemoteControlling())
+
   ipcMain.handle('player', async (event, command: string, args: unknown[]) => {
     fromApp(event)
     if (!player || !decks) throw new Error('Player is not running')
+    if ((command === 'cue' || command === 'cross' || command === 'load' || command === 'play') && !localPlaybackAllowed()) {
+      decks.setRemoteSilenced(true)
+      await decks.stop()
+      return
+    }
     const a = Array.isArray(args) ? args : []
     const meta = (v: unknown): NowPlayingMeta | null => (v as NowPlayingMeta | undefined) ?? null
     switch (command) {
@@ -956,11 +982,12 @@ function registerIpc(): void {
     const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>
     const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
     const videoId = typeof d.videoId === 'string' ? d.videoId : undefined
+    if (!localPlaybackAllowed() && (type === 'state' || type === 'tick' || type === 'ended' || type === 'error')) return
     if (type === 'state') send({ type, state: num(d.state), videoId, time: num(d.time), duration: num(d.duration) })
     else if (type === 'tick') send({ type, state: num(d.state), time: num(d.time), duration: num(d.duration), loaded: num(d.loaded), ad: d.ad === true, videoId })
     else if (type === 'ended') send({ type, videoId })
     else if (type === 'error') send({ type, code: num(d.code), videoId })
-    else if (type === 'media' && (d.action === 'next' || d.action === 'prev')) send({ type, action: d.action })
+    else if (type === 'media' && (d.action === 'next' || d.action === 'prev' || d.action === 'play' || d.action === 'pause')) send({ type, action: d.action })
     else if (type === 'audio') send({ type, bins: Array.isArray(d.bins) ? (d.bins as unknown[]).slice(0, 128).map((n) => (typeof n === 'number' ? n : 0)) : null })
   })
 }

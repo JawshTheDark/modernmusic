@@ -46,6 +46,8 @@ export class PlayerHost {
   private readonly win: BrowserWindow
   private readonly send: (event: AppEvent) => void
   private readonly ses: Electron.Session
+  private readonly baseMuted: boolean
+  private externalMuted = false
   private ready = false
   private loggedIn = false
   private webVisible = false
@@ -55,6 +57,7 @@ export class PlayerHost {
   constructor(win: BrowserWindow, send: (event: AppEvent) => void, options: { muted: boolean }) {
     this.win = win
     this.send = send
+    this.baseMuted = options.muted
 
     this.ses = session.fromPartition(PARTITION)
     this.ses.setUserAgent(chromeUserAgent())
@@ -156,14 +159,24 @@ export class PlayerHost {
     return { ready: this.ready, loggedIn: this.loggedIn, webVisible: this.webVisible }
   }
 
+  /** Silences and locks this deck when playback ownership moves to a remote device. */
+  setExternalMute(muted: boolean): void {
+    this.externalMuted = muted
+    if (!this.view.webContents.isDestroyed()) {
+      this.view.webContents.setAudioMuted(this.baseMuted || this.externalMuted)
+    }
+  }
+
   // ---- playback ----
 
   async load(videoId: string, start: number, autoplay: boolean, meta: NowPlayingMeta | null): Promise<void> {
+    if (this.externalMuted) return
     if (!VIDEO_ID.test(videoId)) throw new Error('Not a valid video id')
     const args = [JSON.stringify(videoId), Number(start) || 0, autoplay ? 'true' : 'false', JSON.stringify(meta ?? null)].join(', ')
     await this.call(`window.__mym.load(${args})`)
   }
   play(): Promise<void> {
+    if (this.externalMuted) return Promise.resolve()
     return this.call('void window.__mym.play()')
   }
   pause(): Promise<void> {

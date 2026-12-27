@@ -97,9 +97,15 @@ export class Decks {
   seek(seconds: number): Promise<void> {
     return this.live.seek(seconds)
   }
+  setRemoteSilenced(silenced: boolean): void {
+    this.live.setExternalMute(silenced)
+    this.other().setExternalMute(silenced)
+  }
+
   async stop(): Promise<void> {
     this.settle()
-    await this.live.stop()
+    this.cued = null
+    await Promise.allSettled([this.live.stop(), this.other().stop()])
   }
   spectrum(on: boolean): Promise<void> {
     return this.live.spectrum(on)

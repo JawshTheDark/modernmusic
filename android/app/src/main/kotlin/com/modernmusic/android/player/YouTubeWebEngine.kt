@@ -151,13 +151,27 @@ class YouTubeWebEngine(
     }
   }
 
+  @Volatile private var remoteSilenced = false
+
+  fun setRemoteSilenced(silenced: Boolean) {
+    remoteSilenced = silenced
+    if (silenced) {
+      mainHandler.post {
+        webView?.evaluateJavascript("window.__mym && window.__mym.pause && window.__mym.pause()", null)
+      }
+    }
+  }
+
   suspend fun load(videoId: String, startSeconds: Double, autoplay: Boolean) {
-    if (!VIDEO_ID_REGEX.matches(videoId)) return
+    if (remoteSilenced || !VIDEO_ID_REGEX.matches(videoId)) return
     val start = startSeconds.coerceAtLeast(0.0)
     eval("window.__mym && window.__mym.load(${JSONObject.quote(videoId)}, $start, $autoplay)")
   }
 
-  suspend fun play() = eval("window.__mym && window.__mym.play()")
+  suspend fun play() {
+    if (remoteSilenced) return
+    eval("window.__mym && window.__mym.play()")
+  }
   suspend fun pause() = eval("window.__mym && window.__mym.pause()")
   suspend fun seek(seconds: Double) = eval("window.__mym && window.__mym.seek(${seconds.coerceAtLeast(0.0)})")
   suspend fun volume(percent: Int) = eval("window.__mym && window.__mym.volume(${percent.coerceIn(0, 100)})")
@@ -379,6 +393,12 @@ private const val INJECT_SCRIPT = """
     const time = p.getCurrentTime() || 0;
     const ad = isAd(p);
     checkSong(p, state, time, ad);
+    if (!wantPlay && !current && (state === 1 || state === 3)) {
+      try { p.pauseVideo(); p.stopVideo(); } catch (e) {}
+    }
+    if (!wantPlay && current && !ad && state === 1 && Date.now() - askedAt > 1500) {
+      try { p.pauseVideo(); } catch (e) {}
+    }
     if (current && (state === 1 || state === 3 || time !== lastTime || ad !== lastAd)) {
       emit('tick', {
         state,
@@ -450,6 +470,7 @@ private const val INJECT_SCRIPT = """
       const p = getPlayer();
       if (!p) return;
       wantPlay = false;
+      askedAt = Date.now();
       p.pauseVideo();
     },
     seek(seconds) {
@@ -479,8 +500,15 @@ private const val INJECT_SCRIPT = """
     stop() {
       const p = getPlayer();
       current = null;
+      alias = null;
+      before = null;
+      strayAt = 0;
+      retries = 0;
       wantPlay = false;
-      if (p) p.stopVideo();
+      if (p) {
+        try { p.pauseVideo(); } catch (e) {}
+        try { p.stopVideo(); } catch (e) {}
+      }
     },
     async request(reqId, endpoint, body, query) {
       try {

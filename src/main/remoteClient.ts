@@ -394,6 +394,7 @@ export class RemotePeerClient {
     }
     const type = msg.type
     if (type === 'hello') {
+      const prevTarget = this.hostActiveTarget
       if (typeof msg.serverName === 'string' && this.activeHost) {
         this.activeHost = { ...this.activeHost, serverName: msg.serverName }
       }
@@ -401,6 +402,15 @@ export class RemotePeerClient {
       if (msg.desktopState && typeof msg.desktopState === 'object') this.hostPlayback = msg.desktopState as RemotePlaybackSnapshot
       if (msg.library && typeof msg.library === 'object') this.hostLibrary = msg.library as RemoteLibrarySnapshot
       if (msg.meta && typeof msg.meta === 'object') this.hostMeta = msg.meta as RemoteMetaSnapshot
+      const target = this.hostActiveTarget
+      const desktopPlaying =
+        !!this.hostPlayback &&
+        (this.hostPlayback.status === 'playing' || this.hostPlayback.status === 'loading' || this.hostPlayback.status === 'buffering')
+      if (target === this.persisted.deviceId) {
+        this.controlMode = 'local'
+      } else if (this.controlMode === 'local' && (prevTarget === this.persisted.deviceId || target !== 'desktop' || desktopPlaying)) {
+        this.controlMode = 'remote'
+      }
       this.emitState()
       return
     }

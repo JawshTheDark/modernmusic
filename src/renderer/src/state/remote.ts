@@ -447,6 +447,9 @@ export function handleRemoteEvent(event: AppEvent): void {
         const dev = get().info?.devices.find((d) => d.id === event.target)
         const name = event.deviceName ?? dev?.name ?? 'Remote Device'
         const kind = dev?.platform === 'desktop' ? 'desktop' : 'phone'
+        if (!isRemoteOutput()) {
+          window.api.remote.pushState({ ...exportPlaybackSnapshot(), status: 'paused', updatedAt: Date.now() })
+        }
         set({ activeTarget: event.target, activeTargetName: name, activeTargetKind: kind })
         setRemoteOutput({
           deviceId: event.target,

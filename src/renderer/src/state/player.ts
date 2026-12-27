@@ -214,8 +214,8 @@ export function setRemoteOutput(
         autoplay: s.autoplay,
         rate: s.rate
       }
-      engine('stop')
     }
+    engine('stop')
     remoteOutput = adapter
     return
   }
@@ -431,6 +431,7 @@ function keepQueue(): void {
 /** Brings back the queue that was last replaced or cleared, at the song and place it was at. */
 export function restoreQueue(options: { autoplay?: boolean } = {}): void {
   if (guest) return guest.refuse()
+  if (remoteOutput) return
   const back = past.pop()
   if (!back) return
   const s = get()
@@ -1067,6 +1068,10 @@ export function handlePlayerEvent(event: AppEvent): void {
       if (s.level) engine('level', true)
       cuedFor = null
       crossedFor = null
+      if (remoteOutput) {
+        engine('stop')
+        return
+      }
       // A fresh page has no idea what was playing; put the current song back where it was.
       if (item) start(s.index, { autoplay: s.status === 'playing' || s.status === 'buffering' || s.status === 'loading', at: s.time })
       return
@@ -1135,7 +1140,13 @@ export function handlePlayerEvent(event: AppEvent): void {
     case 'media': {
       if (event.action === 'next') next()
       else if (event.action === 'prev') prev()
-      else toggle()
+      else if (event.action === 'play') {
+        if (remoteOutput) remoteOutput.send({ type: 'play' })
+        else if (s.status !== 'playing' && s.status !== 'buffering' && s.status !== 'loading') toggle()
+      } else if (event.action === 'pause') {
+        if (remoteOutput) remoteOutput.send({ type: 'pause' })
+        else if (s.status === 'playing' || s.status === 'buffering' || s.status === 'loading') toggle()
+      } else toggle()
       return
     }
     case 'audio':
@@ -1151,6 +1162,7 @@ export function handlePlayerEvent(event: AppEvent): void {
 /** If a song has been about to start for a long while and the player says nothing of it, asks
  *  for it again. The player page retries by itself first, so this is the last resort. */
 function rescue(): void {
+  if (remoteOutput || guest) return
   const s = get()
   const item = currentItem(s)
   if (!item || !s.engineReady || (s.status !== 'loading' && s.status !== 'buffering')) return
