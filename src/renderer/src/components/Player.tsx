@@ -220,8 +220,9 @@ export function PlayerBar(): ReactNode {
     return s.info?.devices.find((d) => d.id === s.activeTarget)?.connected ?? false
   })
   const remotePeerName = useRemote((s) => (s.peer?.status === 'connected' ? s.peer.connectedServerName : null))
-  const remoteDevices = useRemote((s) => s.info?.devices.filter((d) => d.connected) ?? [])
+  const allRemoteDevices = useRemote((s) => s.info?.devices)
   const openSwitchMenu = (e: React.MouseEvent): void => {
+    const remoteDevices = (allRemoteDevices ?? []).filter((d) => d.connected)
     const items: MenuItem[] = [
       {
         label: 'This Computer (Play / Take over here)',
