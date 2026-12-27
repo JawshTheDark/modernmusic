@@ -113,6 +113,8 @@ export class RemotePeerClient {
   private hostWantsViz = false
   private remoteVizWanted = false
   private lastVizSentAt = 0
+  private localAudioActive = false
+  private explicitLocalStay = false
   private readonly pendingCommands: RemoteCommand[] = []
 
   constructor(private readonly deps: RemotePeerClientDeps) {}
@@ -270,6 +272,7 @@ export class RemotePeerClient {
       await this.save()
 
       this.controlMode = 'remote'
+      this.explicitLocalStay = false
       await this.connectHost(paired, ping.ip)
       return this.state()
     } catch (err) {
@@ -284,6 +287,7 @@ export class RemotePeerClient {
     const saved = this.persisted.pairedHosts.find((h) => h.serverId === serverId)
     if (!saved) throw new Error('Saved computer not found')
     this.controlMode = 'remote'
+    this.explicitLocalStay = false
     await this.connectHost(saved)
     return this.state()
   }
@@ -391,6 +395,7 @@ export class RemotePeerClient {
     if (mode === 'remote' && !this.isConnected()) throw new Error('Not connected to a host computer')
     this.controlMode = mode
     if (mode === 'remote') {
+      this.explicitLocalStay = false
       if (transfer && handoffSnapshot) {
         this.hostPlayback = handoffSnapshot
       }
@@ -400,8 +405,11 @@ export class RemotePeerClient {
         transfer,
         handoff: transfer ? handoffSnapshot : undefined
       })
-    } else if (this.ws && transfer) {
-      this.ws.sendJson({ type: 'request_target', target: 'phone', transfer: true })
+    } else {
+      this.explicitLocalStay = !transfer
+      if (this.ws && transfer) {
+        this.ws.sendJson({ type: 'request_target', target: 'phone', transfer: true })
+      }
     }
     this.emitState()
     return this.state()
@@ -439,6 +447,8 @@ export class RemotePeerClient {
   }
 
   pushLocalPlayback(snapshot: RemotePlaybackSnapshot): void {
+    this.localAudioActive =
+      snapshot.status === 'playing' || snapshot.status === 'loading' || snapshot.status === 'buffering'
     if (!this.ws || this.status !== 'connected' || this.controlMode !== 'local') return
     this.ws.sendJson({ type: 'phone_state', state: snapshot })
   }
@@ -464,9 +474,15 @@ export class RemotePeerClient {
       const desktopPlaying =
         !!this.hostPlayback &&
         (this.hostPlayback.status === 'playing' || this.hostPlayback.status === 'loading' || this.hostPlayback.status === 'buffering')
+      const hasRemoteQueue = !!this.hostPlayback && this.hostPlayback.queue.length > 0
       if (target === this.persisted.deviceId) {
         this.controlMode = 'local'
-      } else if (this.controlMode === 'local' && (prevTarget === this.persisted.deviceId || target !== 'desktop' || desktopPlaying)) {
+      } else if (
+        this.controlMode === 'local' &&
+        !this.localAudioActive &&
+        !this.explicitLocalStay &&
+        (prevTarget === this.persisted.deviceId || target !== 'desktop' || desktopPlaying || hasRemoteQueue)
+      ) {
         this.controlMode = 'remote'
       }
       if (this.remoteVizWanted && this.controlMode === 'remote') {
@@ -483,6 +499,17 @@ export class RemotePeerClient {
     }
     if (type === 'desktop_state' && msg.state && typeof msg.state === 'object') {
       this.hostPlayback = msg.state as RemotePlaybackSnapshot
+      const desktopPlaying =
+        this.hostPlayback.status === 'playing' || this.hostPlayback.status === 'loading' || this.hostPlayback.status === 'buffering'
+      if (
+        this.controlMode === 'local' &&
+        !this.localAudioActive &&
+        !this.explicitLocalStay &&
+        this.hostActiveTarget !== this.persisted.deviceId &&
+        desktopPlaying
+      ) {
+        this.controlMode = 'remote'
+      }
       this.emitState()
       return
     }

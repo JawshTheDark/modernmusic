@@ -125,9 +125,13 @@ function ConnectDialog(): ReactNode {
             <Laptop size={18} />
             <div className="remote-target-text">
               <div className="remote-target-name">This Computer ({info?.serverName ?? 'Desktop'})</div>
-              <div className="remote-target-sub">{activeTarget === 'desktop' ? 'Currently playing here' : 'Move queue & playback back here'}</div>
+              <div className="remote-target-sub">
+                {activeTarget === 'desktop'
+                  ? 'Currently playing here'
+                  : 'Take over here — move queue & song position to this computer'}
+              </div>
             </div>
-            {activeTarget === 'desktop' && <span className="remote-pill">Active</span>}
+            {activeTarget === 'desktop' ? <span className="remote-pill">Active</span> : <span className="remote-pill ghost">Take over</span>}
           </button>
 
           {peerConnected && peer && (
@@ -140,11 +144,11 @@ function ConnectDialog(): ReactNode {
                 <div className="remote-target-name">{peer.connectedServerName ?? 'Remote Computer'}</div>
                 <div className="remote-target-sub">
                   {controllingPeer
-                    ? 'Remote Mode active — all controls drive that computer'
-                    : 'Connected host · Click to control that computer from here'}
+                    ? 'Synced controller active — pause, queue, lyrics & visualizer work here too'
+                    : 'Connected host · Send playback back to this computer'}
                 </div>
               </div>
-              {controllingPeer ? <span className="remote-pill">Controlling</span> : <span className="remote-pill ghost">Host Online</span>}
+              {controllingPeer ? <span className="remote-pill">Controlling</span> : <span className="remote-pill ghost">Send here</span>}
             </button>
           )}
 
@@ -328,7 +332,7 @@ function ConnectDialog(): ReactNode {
                         disabled={busy}
                         onClick={() => void switchOutputTarget(peer.controlMode === 'remote' ? 'desktop' : 'peer', true)}
                       >
-                        {peer.controlMode === 'remote' ? 'Use local' : 'Control'}
+                        {peer.controlMode === 'remote' ? 'Take over here' : 'Relinquish'}
                       </button>
                       <button className="btn small" disabled={busy} onClick={() => void disconnectPeerDesktop()}>
                         <Unplug size={13} />

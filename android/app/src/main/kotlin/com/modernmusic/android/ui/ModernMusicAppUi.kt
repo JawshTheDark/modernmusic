@@ -1,6 +1,11 @@
 package com.modernmusic.android.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +21,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Laptop
@@ -24,6 +31,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -75,6 +83,7 @@ import com.modernmusic.android.ui.theme.PanelDark
 import com.modernmusic.android.ui.theme.RaisedDark
 import com.modernmusic.android.ui.theme.TextMuted
 import com.modernmusic.android.ui.theme.TextPrimary
+import kotlinx.coroutines.delay
 
 sealed class DetailRoute {
   data class Playlist(val id: String) : DetailRoute()
@@ -95,6 +104,7 @@ fun ModernMusicRoot(
   var tab by remember { mutableIntStateOf(0) } // 0=Home, 1=Search, 2=Library, 3=Devices
   val stack = remember { mutableStateListOf<DetailRoute>() }
   var nowPlayingExpanded by remember { mutableStateOf(false) }
+  var volumeHud by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
   val snackbars = remember { SnackbarHostState() }
 
   val outputMode by coordinator.outputMode.collectAsState()
@@ -114,6 +124,19 @@ fun ModernMusicRoot(
     }
   }
 
+  LaunchedEffect(Unit) {
+    coordinator.remoteVolumeHud.collect { hud ->
+      volumeHud = hud
+    }
+  }
+
+  LaunchedEffect(volumeHud) {
+    if (volumeHud != null) {
+      delay(1400L)
+      volumeHud = null
+    }
+  }
+
   fun openCard(card: Card) {
     when (card.kind) {
       "album" -> stack.add(DetailRoute.Album(card.id))
@@ -127,30 +150,11 @@ fun ModernMusicRoot(
     if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex)
   }
 
-  BackHandler(enabled = stack.isNotEmpty()) {
+  BackHandler(enabled = !nowPlayingExpanded && stack.isNotEmpty()) {
     popBack()
   }
 
-  if (nowPlayingExpanded) {
-    NowPlayingSheet(
-      coordinator = coordinator,
-      onOpenConnect = {
-        nowPlayingExpanded = false
-        stack.clear()
-        tab = 3
-      },
-      onOpenAlbum = { albumId ->
-        nowPlayingExpanded = false
-        stack.add(DetailRoute.Album(albumId))
-      },
-      onOpenArtist = { artistId ->
-        nowPlayingExpanded = false
-        stack.add(DetailRoute.Artist(artistId))
-      },
-      onDismiss = { nowPlayingExpanded = false }
-    )
-  }
-
+  Box(modifier = Modifier.fillMaxSize()) {
   Scaffold(
     containerColor = BgDark,
     snackbarHost = { SnackbarHost(hostState = snackbars) },
@@ -342,5 +346,69 @@ fun ModernMusicRoot(
         }
       }
     }
+  }
+
+  AnimatedVisibility(
+    visible = nowPlayingExpanded,
+    enter = slideInVertically { it },
+    exit = slideOutVertically { it }
+  ) {
+    NowPlayingSheet(
+      coordinator = coordinator,
+      onOpenConnect = {
+        nowPlayingExpanded = false
+        stack.clear()
+        tab = 3
+      },
+      onOpenAlbum = { albumId ->
+        nowPlayingExpanded = false
+        stack.add(DetailRoute.Album(albumId))
+      },
+      onOpenArtist = { artistId ->
+        nowPlayingExpanded = false
+        stack.add(DetailRoute.Artist(artistId))
+      },
+      onDismiss = { nowPlayingExpanded = false }
+    )
+  }
+
+  AnimatedVisibility(
+    visible = volumeHud != null,
+    enter = fadeIn(),
+    exit = fadeOut(),
+    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 58.dp)
+  ) {
+    volumeHud?.let { (vol, isMuted) ->
+      Surface(
+        color = RaisedDark.copy(alpha = 0.96f),
+        shape = RoundedCornerShape(999.dp),
+        tonalElevation = 8.dp
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          Icon(
+            imageVector = if (isMuted || vol == 0) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+            contentDescription = null,
+            tint = AccentPink,
+            modifier = Modifier.size(18.dp)
+          )
+          Text(
+            text = "${desktop?.serverName ?: "Desktop"}: ${if (isMuted) "Muted" else "$vol%"}",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = TextPrimary
+          )
+          LinearProgressIndicator(
+            progress = { if (isMuted) 0f else (vol / 100f).coerceIn(0f, 1f) },
+            color = AccentPink,
+            trackColor = BgDark,
+            modifier = Modifier.width(72.dp).clip(RoundedCornerShape(999.dp))
+          )
+        }
+      }
+    }
+  }
   }
 }

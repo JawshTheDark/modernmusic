@@ -125,6 +125,7 @@ let lastConnectedCount = 0
 let lastRemoteSnapshotAt = 0
 let suppressPeerHandoffUntil = 0
 let skipNextRemoteTargetRestore = false
+let lastPeerPlaybackRef: unknown = null
 
 function syncOverlayMeta(meta: RemoteMetaSnapshot | null): void {
   if (!meta || useLibrary.getState().account?.signedIn) return
@@ -149,6 +150,7 @@ function applyPeerState(peer: RemoteClientState): void {
   // Connected to a remote host and acting as its controller (e.g. Surface -> Main PC).
   if (peer.status === 'connected' && peer.controlMode === 'remote' && peer.connectedServerId) {
     const name = peer.connectedServerName ?? 'Remote Desktop'
+    const enteredRemote = get().activeTarget !== 'peer:' + peer.connectedServerId
     set({
       activeTarget: 'peer:' + peer.connectedServerId,
       activeTargetName: name,
@@ -159,7 +161,10 @@ function applyPeerState(peer: RemoteClientState): void {
       deviceName: name,
       send: (cmd) => void window.api.remote.peerCommand(cmd).catch((err) => toast(errText(err), { kind: 'error' }))
     })
-    if (peer.hostPlayback) applyRemoteSnapshot(peer.hostPlayback)
+    if (peer.hostPlayback && (enteredRemote || peer.hostPlayback !== lastPeerPlaybackRef)) {
+      lastPeerPlaybackRef = peer.hostPlayback
+      applyRemoteSnapshot(peer.hostPlayback)
+    }
     if (!useLibrary.getState().account?.signedIn) {
       if (peer.hostLibrary) applyRemoteHostLibrary(peer.hostLibrary)
       if (peer.hostMeta) syncOverlayMeta(peer.hostMeta)
@@ -175,6 +180,7 @@ function applyPeerState(peer: RemoteClientState): void {
   // Keep remote output intact across brief 'connecting' / 'reconnecting' network blips!
   const wasControllingPeer = get().activeTarget.startsWith('peer:')
   if (wasControllingPeer && (peer.controlMode === 'local' || peer.status === 'disconnected') && (!serverInfo || serverInfo.activeTarget === 'desktop')) {
+    lastPeerPlaybackRef = null
     set({ activeTarget: 'desktop', activeTargetName: null, activeTargetKind: 'local' })
     setRemoteOutput(null)
   }
@@ -496,8 +502,13 @@ export function handleRemoteEvent(event: AppEvent): void {
       return
     }
     case 'remote-command': {
-      // Execute remote commands when acting as local playback target (either standalone Host or Surface receiving handoff).
-      if (get().activeTarget === 'desktop' || event.command.type === 'loadSnapshot') {
+      // Execute remote commands when acting as local playback target, plus library rating actions on the signed-in host.
+      if (
+        get().activeTarget === 'desktop' ||
+        event.command.type === 'loadSnapshot' ||
+        event.command.type === 'setLiked' ||
+        event.command.type === 'setDisliked'
+      ) {
         runDesktopCommand(event.command)
       }
       return

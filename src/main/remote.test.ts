@@ -631,3 +631,145 @@ test('RemoteServer queues commands during brief reconnect and streams visualizer
     hostServer.stop()
   }
 })
+
+test('3-device simultaneous control: Phone + Surface mirror Desktop, forward when Surface plays, and relinquish cleanly', async () => {
+  let hostStore: unknown = {
+    enabled: true,
+    serverId: 'meshhost01',
+    code: '224466',
+    allowSessionSync: false,
+    devices: []
+  }
+  let surfaceStore: unknown = {
+    deviceId: 'surface-mesh',
+    deviceName: 'Linux Surface',
+    pairedHosts: []
+  }
+
+  const hostCommands: RemoteCommand[] = []
+  const surfaceCommands: RemoteCommand[] = []
+
+  const hostServer = new RemoteServer({
+    storage: { read: async () => hostStore, write: async (d) => { hostStore = d } },
+    getYt: () => null,
+    getCookies: async () => [],
+    lookupLyrics: async () => null,
+    lookupShare: async () => ({ host: 'music.youtube.com', path: '/watch' }),
+    onInfo: () => undefined,
+    onCommand: (_id, _name, cmd) => hostCommands.push(cmd),
+    onTarget: () => undefined,
+    onPhonePlayback: () => undefined,
+    onSyncPrompt: () => undefined
+  })
+  await hostServer.init()
+  const info = hostServer.info()
+  const base = `http://127.0.0.1:${info.port}`
+
+  const surface = new RemotePeerClient({
+    storage: { read: async () => surfaceStore, write: async (d) => { surfaceStore = d } },
+    getOwnServerId: () => 'surface-own-id',
+    applyCookies: async () => 0,
+    onState: () => undefined,
+    onCommand: (_id, _name, cmd) => surfaceCommands.push(cmd),
+    onTarget: () => undefined
+  })
+
+  try {
+    // Pair Android Phone cleanly
+    const ping = (await fetch(`${base}/api/ping`).then((r) => r.json())) as { nonce: string }
+    const cnonce = 'phone-mesh-nonce'
+    const phoneAuth = (await fetch(`${base}/api/pair/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nonce: ping.nonce,
+        cnonce,
+        cmac: hmac('224466', `${cnonce}.${ping.nonce}`),
+        deviceId: 'phone-mesh',
+        deviceName: 'Pixel Phone',
+        platform: 'android'
+      })
+    }).then((r) => r.json())) as { token: string }
+
+    const phoneWs = await openTestWs(info.port, 'phone-mesh', phoneAuth.token)
+    await phoneWs.nextJson() // hello
+
+    // Pair Surface via RemotePeerClient (initially host idle -> desktop starts playing -> Surface auto-syncs!)
+    await surface.init({ mdns: false })
+    await surface.pairUri(`modernmusic://remote?hosts=127.0.0.1&port=${info.port}&code=224466&id=${info.serverId}&name=Desktop`)
+
+    const desktopSnap: RemotePlaybackSnapshot = {
+      status: 'playing',
+      queue: [{ uid: 'm1', track: { videoId: 'dQw4w9WgXcQ', title: 'Track M1', artists: [{ name: 'Artist' }] } }],
+      index: 0,
+      time: 40,
+      duration: 210,
+      loaded: 0.6,
+      volume: 65,
+      muted: false,
+      shuffle: false,
+      repeat: 'off',
+      autoplay: true,
+      rate: 1,
+      ad: false,
+      sleepUntil: null,
+      sleepTrackEnd: false,
+      updatedAt: Date.now()
+    }
+
+    hostServer.pushDesktopState(desktopSnap)
+    const phoneStateMsg = await phoneWs.nextJson()
+    assert.equal(phoneStateMsg.type, 'desktop_state')
+    await new Promise((r) => setTimeout(r, 40))
+
+    // Both Phone and Surface see Desktop state & can simultaneously send commands
+    assert.equal(surface.state().controlMode, 'remote')
+    assert.equal(surface.state().hostPlayback?.queue[0]?.track.title, 'Track M1')
+
+    phoneWs.sendJson({ type: 'desktop_command', command: { type: 'volume', volume: 70 } })
+    surface.sendCommand({ type: 'pause' })
+    await new Promise((r) => setTimeout(r, 50))
+    assert.ok(hostCommands.some((c) => c.type === 'volume' && c.volume === 70))
+    assert.ok(hostCommands.some((c) => c.type === 'pause'))
+
+    // Surface seamlessly takes over playback: Desktop routes Phone's volume/pause directly to Surface & mirrors Surface state to Phone
+    surface.setControlMode('local', true)
+    const surfTargetMsg = await phoneWs.nextJson()
+    assert.equal(surfTargetMsg.type, 'target_changed')
+    assert.equal(surfTargetMsg.activeTarget, 'surface-mesh')
+
+    // Because transfer=true and Desktop was playing, Phone also receives desktop_state seeded from Desktop & subsequent Surface pushes
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(hostServer.info().activeTarget, 'surface-mesh')
+    const surfSnap: RemotePlaybackSnapshot = { ...desktopSnap, time: 77.5, volume: 50 }
+    surface.pushLocalPlayback(surfSnap)
+    await new Promise((r) => setTimeout(r, 40))
+
+    // Phone adjusts volume while Surface is playing -> forwarded straight to Surface!
+    phoneWs.sendJson({ type: 'desktop_command', command: { type: 'volume', volume: 85 } })
+    await new Promise((r) => setTimeout(r, 50))
+    assert.deepEqual(surfaceCommands.at(-1), { type: 'volume', volume: 85 })
+
+    // Surface relinquishes back to Desktop with exact queue & position
+    surface.setControlMode('remote', true, surfSnap)
+    const relTarget = await phoneWs.nextJson()
+    // Drain mirrored desktop_state frames before checking target_changed
+    let gotDesktopTarget = relTarget
+    while (gotDesktopTarget.type !== 'target_changed') {
+      gotDesktopTarget = await phoneWs.nextJson()
+    }
+    assert.equal(gotDesktopTarget.activeTarget, 'desktop')
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(hostServer.info().activeTarget, 'desktop')
+    const handoffLoad = hostCommands.at(-1)
+    assert.equal(handoffLoad?.type, 'loadSnapshot')
+    if (handoffLoad?.type === 'loadSnapshot') {
+      assert.equal(handoffLoad.snapshot.time, 77.5)
+    }
+
+    phoneWs.close()
+  } finally {
+    surface.stop()
+    hostServer.stop()
+  }
+})

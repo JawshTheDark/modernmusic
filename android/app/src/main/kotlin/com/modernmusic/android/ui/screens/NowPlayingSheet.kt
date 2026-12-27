@@ -1,7 +1,9 @@
 package com.modernmusic.android.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,8 +79,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.modernmusic.android.model.Lyrics
 import com.modernmusic.android.model.OutputMode
 import com.modernmusic.android.model.RemoteConnectionStatus
@@ -197,26 +197,26 @@ fun NowPlayingSheet(
   var selectedTab by remember { mutableIntStateOf(0) } // 0 = Player, 1 = Queue, 2 = Lyrics
   var speedMenu by remember { mutableStateOf(false) }
   var sleepMenu by remember { mutableStateOf(false) }
+  val swallowClick = remember { MutableInteractionSource() }
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-  ) {
-    Box(
-      modifier = Modifier
-        .fillMaxSize()
-        .background(
-          Brush.verticalGradient(
-            listOf(
-              Color(0xFF281320),
-              BgDark,
-              BgDark
-            )
+  BackHandler(onBack = onDismiss)
+
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .clickable(interactionSource = swallowClick, indication = null) {}
+      .background(
+        Brush.verticalGradient(
+          listOf(
+            Color(0xFF281320),
+            BgDark,
+            BgDark
           )
         )
-        .statusBarsPadding()
-        .navigationBarsPadding()
-    ) {
+      )
+      .statusBarsPadding()
+      .navigationBarsPadding()
+  ) {
       Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         // Header: collapse, device pill, speed/sleep
         Row(
@@ -663,5 +663,4 @@ fun NowPlayingSheet(
         }
       }
     }
-  }
 }

@@ -98,6 +98,9 @@ class PlayerCoordinator(
   private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 16)
   val toasts: SharedFlow<String> = _toasts.asSharedFlow()
 
+  private val _remoteVolumeHud = MutableSharedFlow<Pair<Int, Boolean>>(extraBufferCapacity = 16)
+  val remoteVolumeHud: SharedFlow<Pair<Int, Boolean>> = _remoteVolumeHud.asSharedFlow()
+
   private var originalOrder = listOf<RemoteQueueItem>()
   private var countedUid: String? = null
   private var errorStreak = 0
@@ -108,6 +111,7 @@ class PlayerCoordinator(
   private var phoneLoadJob: Job? = null
   private var lastStatePushAt = 0L
   private var lastNetworkNudgeAt = 0L
+  private var remoteVolumeHoldUntil = 0L
   private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
   init {
@@ -151,7 +155,16 @@ class PlayerCoordinator(
     // Mirror active playback snapshot based on current OutputMode.
     scope.launch {
       combine(_outputMode, _phonePlayback, remote.desktopPlayback) { mode, phone, desktop ->
-        if (mode == OutputMode.DESKTOP) desktop else phone
+        if (mode == OutputMode.DESKTOP) {
+          val cur = _playback.value
+          if (System.currentTimeMillis() < remoteVolumeHoldUntil) {
+            desktop.copy(volume = cur.volume, muted = cur.muted)
+          } else {
+            desktop
+          }
+        } else {
+          phone
+        }
       }.collect { snap ->
         _playback.value = snap
       }
@@ -603,6 +616,11 @@ class PlayerCoordinator(
   fun setVolume(volume: Int) {
     val v = volume.coerceIn(0, 100)
     if (isRemoteMode()) {
+      val cur = _playback.value
+      val nextMuted = if (v > 0) false else cur.muted
+      remoteVolumeHoldUntil = System.currentTimeMillis() + 1200L
+      _playback.value = cur.copy(volume = v, muted = nextMuted)
+      remote.applyOptimisticDesktopVolume(v, nextMuted)
       remote.sendDesktopCommand(RemoteCommand.Volume(v))
       return
     }
@@ -616,9 +634,25 @@ class PlayerCoordinator(
     }
   }
 
+  fun adjustRemoteVolume(delta: Int): Boolean {
+    if (!isRemoteMode()) return false
+    val cur = _playback.value
+    val base = if (cur.muted && cur.volume == 0) 0 else cur.volume
+    val next = if (delta > 0 && cur.muted) (base + delta).coerceIn(5, 100) else (base + delta).coerceIn(0, 100)
+    setVolume(next)
+    _remoteVolumeHud.tryEmit(next to (next == 0 && cur.muted))
+    return true
+  }
+
   fun toggleMute() {
     if (isRemoteMode()) {
-      remote.sendDesktopCommand(RemoteCommand.Mute())
+      val cur = _playback.value
+      val nextMuted = !cur.muted
+      remoteVolumeHoldUntil = System.currentTimeMillis() + 1200L
+      _playback.value = cur.copy(muted = nextMuted)
+      remote.applyOptimisticDesktopVolume(cur.volume, nextMuted)
+      remote.sendDesktopCommand(RemoteCommand.Mute(nextMuted))
+      _remoteVolumeHud.tryEmit(cur.volume to nextMuted)
       return
     }
     val cur = _phonePlayback.value

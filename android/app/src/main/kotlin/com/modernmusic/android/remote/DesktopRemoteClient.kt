@@ -490,6 +490,15 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
     }
   }
 
+  fun applyOptimisticDesktopVolume(volume: Int, muted: Boolean) {
+    val cur = _desktopPlayback.value
+    _desktopPlayback.value = cur.copy(
+      volume = volume.coerceIn(0, 100),
+      muted = muted,
+      updatedAt = System.currentTimeMillis()
+    )
+  }
+
   fun sendDesktopCommand(command: RemoteCommand): Boolean {
     val ws = activeWs
     if (ws != null) {

@@ -362,6 +362,20 @@ export class RemoteServer {
     return next
   }
 
+  private currentPlaybackSnapshot(): RemotePlaybackSnapshot | null {
+    return this.activeTarget === 'desktop'
+      ? this.desktopState
+      : (this.phonePlayback.get(this.activeTarget) ?? this.desktopState)
+  }
+
+  private broadcastDesktopStateExcept(excludeDeviceId: string | null, state: RemotePlaybackSnapshot): void {
+    if (this.sockets.size === 0) return
+    const raw = JSON.stringify({ type: 'desktop_state', state })
+    for (const [id, ws] of this.sockets) {
+      if (id !== excludeDeviceId) ws.sendText(raw)
+    }
+  }
+
   selectTarget(target: 'desktop' | string, handoffSnapshot?: RemotePlaybackSnapshot): RemoteInfo {
     if (target !== 'desktop' && !this.sockets.has(target)) {
       throw new Error('That device is not connected right now')
@@ -369,6 +383,9 @@ export class RemoteServer {
     const prevTarget = this.activeTarget
     this.activeTarget = target
     this.noteTargetSwitch(prevTarget, target)
+    if (target !== 'desktop' && handoffSnapshot) {
+      this.phonePlayback.set(target, handoffSnapshot)
+    }
     const deviceName = target === 'desktop' ? undefined : this.state.devices.find((d) => d.id === target)?.name
     for (const [id, ws] of this.sockets) {
       ws.sendJson({
@@ -376,6 +393,9 @@ export class RemoteServer {
         activeTarget: target,
         handoff: id === target ? (handoffSnapshot ?? null) : null
       })
+    }
+    if (target !== 'desktop' && handoffSnapshot) {
+      this.broadcastDesktopStateExcept(target, handoffSnapshot)
     }
     this.deps.onTarget(target, deviceName, !!handoffSnapshot)
     const next = this.info()
@@ -571,7 +591,7 @@ export class RemoteServer {
       serverId: this.state.serverId,
       serverName: defaultServerName(),
       activeTarget: this.activeTarget,
-      desktopState: this.desktopState,
+      desktopState: this.currentPlaybackSnapshot(),
       library: this.librarySnapshot,
       meta: this.metaSnapshot
     })
@@ -593,13 +613,25 @@ export class RemoteServer {
       return
     }
     if (type === 'desktop_command' && msg.command && typeof msg.command === 'object') {
-      this.deps.onCommand(device.id, device.name, msg.command as RemoteCommand)
+      const cmd = msg.command as RemoteCommand
+      if (this.activeTarget === 'desktop' || cmd.type === 'setLiked' || cmd.type === 'setDisliked') {
+        this.deps.onCommand(device.id, device.name, cmd)
+      } else if (device.id !== this.activeTarget && cmd.type !== 'loadSnapshot') {
+        try {
+          this.sendCommandToDevice(this.activeTarget, cmd)
+        } catch {
+          /* target may have just disconnected cleanly */
+        }
+      }
       return
     }
     if (type === 'phone_state' && msg.state && typeof msg.state === 'object') {
       const snap = msg.state as RemotePlaybackSnapshot
       this.phonePlayback.set(device.id, snap)
       this.deps.onPhonePlayback(device.id, snap)
+      if (this.activeTarget === device.id) {
+        this.broadcastDesktopStateExcept(device.id, snap)
+      }
       return
     }
     if (type === 'request_target') {
@@ -608,13 +640,19 @@ export class RemoteServer {
         msg.handoff && typeof msg.handoff === 'object'
           ? (msg.handoff as RemotePlaybackSnapshot)
           : want !== 'desktop' && msg.transfer === true
-            ? (this.desktopState ?? undefined)
+            ? (this.currentPlaybackSnapshot() ?? undefined)
             : undefined
       const prevTarget = this.activeTarget
       this.activeTarget = want
       this.noteTargetSwitch(prevTarget, want)
+      if (want !== 'desktop' && handoff) {
+        this.phonePlayback.set(want, handoff)
+      }
       for (const [id, ws] of this.sockets) {
         ws.sendJson({ type: 'target_changed', activeTarget: want, handoff: id === want ? (handoff ?? null) : null })
+      }
+      if (want !== 'desktop' && handoff) {
+        this.broadcastDesktopStateExcept(want, handoff)
       }
       this.deps.onTarget(want, want === 'desktop' ? undefined : device.name, !!handoff)
       if (handoff && want === 'desktop') {

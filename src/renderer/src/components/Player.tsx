@@ -60,7 +60,7 @@ import {
 import { navigate, openMenu, openMenuAt, openVisual, toast, toggleQueue, useUI, type MenuItem } from '../state/ui'
 import { droppedLinks, openSharedLink } from '../lib/share'
 import { useTogether } from '../state/together'
-import { useRemote } from '../state/remote'
+import { switchOutputTarget, useRemote } from '../state/remote'
 import { openConnect } from './ConnectDialog'
 import { LyricsPanel } from './Lyrics'
 import { keyName } from './Shortcuts'
@@ -219,6 +219,33 @@ export function PlayerBar(): ReactNode {
     if (s.activeTarget.startsWith('peer:')) return s.peer?.status === 'connected'
     return s.info?.devices.find((d) => d.id === s.activeTarget)?.connected ?? false
   })
+  const remotePeerName = useRemote((s) => (s.peer?.status === 'connected' ? s.peer.connectedServerName : null))
+  const remoteDevices = useRemote((s) => s.info?.devices.filter((d) => d.connected) ?? [])
+  const openSwitchMenu = (e: React.MouseEvent): void => {
+    const items: MenuItem[] = [
+      {
+        label: 'This Computer (Play / Take over here)',
+        checked: remoteTarget === 'desktop',
+        onClick: () => void switchOutputTarget('desktop', true)
+      }
+    ]
+    if (remotePeerName) {
+      items.push({
+        label: `${remoteTarget.startsWith('peer:') ? 'Controlling' : 'Send / Relinquish to'} ${remotePeerName}`,
+        checked: remoteTarget.startsWith('peer:'),
+        onClick: () => void switchOutputTarget('peer', true)
+      })
+    }
+    for (const d of remoteDevices) {
+      items.push({
+        label: `${remoteTarget === d.id ? 'Playing on' : 'Send to'} ${d.name}`,
+        checked: remoteTarget === d.id,
+        onClick: () => void switchOutputTarget(d.id, true)
+      })
+    }
+    items.push({ separator: true }, { label: 'Devices & Remote settings…', onClick: openConnect })
+    openMenu(e, items)
+  }
   const track = item?.track
   const busy = status === 'loading' || status === 'buffering'
   const playing = status === 'playing' || busy
@@ -306,8 +333,12 @@ export function PlayerBar(): ReactNode {
         {remoteTarget !== 'desktop' && (
           <button
             className="remote-bar-pill"
-            title={remoteKind === 'desktop' ? 'Remote desktop connected — click to switch devices' : 'Playing on device — click to switch devices'}
+            title={
+              (remoteKind === 'desktop' ? 'Remote desktop connected' : 'Playing on device') +
+              ' — click for Devices, right-click to switch'
+            }
             onClick={openConnect}
+            onContextMenu={openSwitchMenu}
           >
             {remoteKind === 'desktop' ? <Monitor size={13} /> : <Smartphone size={13} />} {remoteName ?? 'Remote'}
             {!remoteTargetOnline ? ' (reconnecting…)' : ''}
@@ -317,13 +348,14 @@ export function PlayerBar(): ReactNode {
           className={cx('icon-btn', (remoteOnline || remoteTarget !== 'desktop') && 'active')}
           title={
             remoteTarget !== 'desktop'
-              ? `${remoteKind === 'desktop' && remoteTarget.startsWith('peer:') ? 'Controlling' : 'Playing on'} ${remoteName ?? 'remote device'}`
+              ? `${remoteKind === 'desktop' && remoteTarget.startsWith('peer:') ? 'Controlling' : 'Playing on'} ${remoteName ?? 'remote device'} (right-click to switch)`
               : remoteOnline
-                ? 'Device connected — switch playback or remote'
+                ? 'Device connected — click for Devices, right-click to switch'
                 : 'Connect phone, tablet, or another computer'
           }
           aria-label="Connect & Remote Control"
           onClick={openConnect}
+          onContextMenu={openSwitchMenu}
         >
           {remoteKind === 'desktop' && remoteTarget !== 'desktop' ? <Monitor size={17} /> : <Smartphone size={17} />}
         </button>

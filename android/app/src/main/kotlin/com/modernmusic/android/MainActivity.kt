@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -61,6 +62,20 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     handleIntent(intent)
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+      val coord = (application as ModernMusicApp).coordinator
+      if (coord.isRemoteMode()) {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+          val delta = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) 5 else -5
+          coord.adjustRemoteVolume(delta)
+        }
+        return true
+      }
+    }
+    return super.dispatchKeyEvent(event)
   }
 
   private fun handleIntent(intent: Intent?) {
