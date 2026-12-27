@@ -22,6 +22,7 @@ const CLASS_FLUSH = 0x8001
 export interface LanAddress {
   name: string
   address: string
+  netmask?: string
 }
 
 /** Local IPv4 addresses ranked so real Wi-Fi/Ethernet LAN adapters come before VPN/VM adapters. */
@@ -29,7 +30,7 @@ export function localAddresses(): LanAddress[] {
   const found = Object.entries(networkInterfaces()).flatMap(([name, list]) =>
     (list ?? [])
       .filter((a) => a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.'))
-      .map((a) => ({ name, address: a.address }))
+      .map((a) => ({ name, address: a.address, netmask: a.netmask }))
   )
   const rank = (n: LanAddress): number => {
     if (/vethernet|virtual|vmware|vbox|docker|wsl|hyper-v|br-|loopback/i.test(n.name)) return 3
@@ -38,6 +39,97 @@ export function localAddresses(): LanAddress[] {
     return 1
   }
   return found.sort((a, b) => rank(a) - rank(b))
+}
+
+/** Unique physical NIC MAC addresses on non-virtual adapters for Wake-on-LAN advertisement. */
+export function localMacAddresses(): string[] {
+  const seen = new Set<string>()
+  const ranked: Array<{ mac: string; virtual: boolean }> = []
+  for (const [name, list] of Object.entries(networkInterfaces())) {
+    const isVirtual = /vethernet|virtual|vmware|vbox|docker|wsl|hyper-v|br-|loopback|tailscale|wireguard|tun|tap|zerotier/i.test(name)
+    for (const a of list ?? []) {
+      if (a.internal || !a.mac) continue
+      const norm = a.mac.trim().toLowerCase()
+      if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(norm) || norm === '00:00:00:00:00:00') continue
+      if (seen.has(norm)) continue
+      seen.add(norm)
+      ranked.push({ mac: norm, virtual: isVirtual })
+    }
+  }
+  return ranked.sort((a, b) => Number(a.virtual) - Number(b.virtual)).map((r) => r.mac)
+}
+
+/** Builds a 102-byte IEEE 802.3 Wake-on-LAN magic packet for a MAC address. */
+export function buildMagicPacket(mac: string): Buffer | null {
+  const hex = mac.replace(/[:\-.]/g, '').toLowerCase()
+  if (!/^[0-9a-f]{12}$/.test(hex) || hex === '000000000000') return null
+  const bytes = Buffer.from(hex, 'hex')
+  const packet = Buffer.alloc(6 + 16 * 6, 0xff)
+  for (let i = 0; i < 16; i++) {
+    bytes.copy(packet, 6 + i * 6)
+  }
+  return packet
+}
+
+function subnetBroadcast(ip: string, netmask?: string): string | null {
+  if (!netmask) return null
+  const pIp = ip.split('.').map(Number)
+  const pMask = netmask.split('.').map(Number)
+  if (pIp.length !== 4 || pMask.length !== 4) return null
+  if ([...pIp, ...pMask].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null
+  const out = pIp.map((oct, i) => (oct | (~pMask[i] & 0xff)) & 0xff)
+  const bcast = out.join('.')
+  return bcast === '255.255.255.255' ? null : bcast
+}
+
+/** Sends Wake-on-LAN UDP magic packets on ports 9 and 7 to global and subnet broadcasts. */
+export async function sendWakeOnLan(macs: string[]): Promise<number> {
+  const packets = [...new Set(macs.map((m) => m.trim().toLowerCase()))]
+    .map((m) => buildMagicPacket(m))
+    .filter((p): p is Buffer => p !== null)
+  if (packets.length === 0) return 0
+
+  const targets = new Set<string>(['255.255.255.255'])
+  for (const lan of localAddresses()) {
+    const sub = subnetBroadcast(lan.address, lan.netmask)
+    if (sub) targets.add(sub)
+  }
+
+  const sock = dgram.createSocket('udp4')
+  await new Promise<void>((resolve, reject) => {
+    sock.once('error', reject)
+    sock.bind(0, () => {
+      try {
+        sock.setBroadcast(true)
+      } catch {
+        /* ignore */
+      }
+      resolve()
+    })
+  })
+
+  try {
+    const sends: Promise<void>[] = []
+    for (const pkt of packets) {
+      for (const addr of targets) {
+        for (const port of [9, 7]) {
+          sends.push(
+            new Promise<void>((res) => {
+              sock.send(pkt, port, addr, () => res())
+            })
+          )
+        }
+      }
+    }
+    await Promise.all(sends)
+    return packets.length
+  } finally {
+    try {
+      sock.close()
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 export function encodeDnsName(name: string): Buffer {

@@ -10,7 +10,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'crypto'
 import { hostname } from 'os'
 import type { Duplex } from 'stream'
-import { MdnsAdvertiser, localAddresses } from './mdns'
+import { MdnsAdvertiser, localAddresses, localMacAddresses } from './mdns'
 import { WsConnection } from './ws'
 import type {
   LinkCookie,
@@ -22,8 +22,10 @@ import type {
   RemoteDevice,
   RemoteInfo,
   RemoteLibrarySnapshot,
+  RemoteMetaAction,
   RemoteMetaSnapshot,
   RemotePlaybackSnapshot,
+  RemoteRole,
   SearchFilter,
   SharedLinkInfo,
   YtApi
@@ -37,6 +39,7 @@ interface StoredDevice {
   id: string
   name: string
   platform: 'android' | 'desktop' | 'unknown'
+  role?: RemoteRole
   tokenHash: string
   pairedAt: number
   lastSeen: number
@@ -46,6 +49,8 @@ interface StoredRemote {
   enabled: boolean
   serverId: string
   code: string
+  guestEnabled?: boolean
+  guestCode?: string
   allowSessionSync: boolean
   devices: StoredDevice[]
 }
@@ -64,6 +69,7 @@ export interface RemoteServerDeps {
   onTarget: (target: 'desktop' | string, deviceName?: string, handoff?: boolean) => void
   onPhonePlayback: (deviceId: string, state: RemotePlaybackSnapshot) => void
   onSyncPrompt: (deviceId: string, deviceName: string) => void
+  onMetaAction?: (deviceId: string, deviceName: string, action: RemoteMetaAction) => void
   onVizSub?: (wanted: boolean) => void
   onVizFrame?: (bins: number[] | null, wave?: number[] | null) => void
   disconnectGraceMs?: number
@@ -71,6 +77,22 @@ export interface RemoteServerDeps {
 
 const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex')
 const hmac = (code: string, message: string): string => createHmac('sha256', code).update(message).digest('base64url')
+
+function generateDistinctPin(exclude?: string): string {
+  for (let i = 0; i < 8; i++) {
+    const candidate = String(randomInt(0, 1_000_000)).padStart(6, '0')
+    if (candidate !== exclude) return candidate
+  }
+  return exclude === '000000' ? '000001' : '000000'
+}
+
+function isGuestCommandAllowed(cmd: RemoteCommand): boolean {
+  return (
+    cmd.type === 'playNext' ||
+    cmd.type === 'addToQueue' ||
+    (cmd.type === 'playCard' && (cmd.mode === 'next' || cmd.mode === 'queue'))
+  )
+}
 
 function safeEqual(a: string, b: string): boolean {
   const ba = Buffer.from(a)
@@ -90,6 +112,8 @@ export class RemoteServer {
     enabled: true,
     serverId: randomBytes(6).toString('hex'),
     code: String(randomInt(0, 1_000_000)).padStart(6, '0'),
+    guestEnabled: false,
+    guestCode: generateDistinctPin(),
     allowSessionSync: false,
     devices: []
   }
@@ -194,10 +218,17 @@ export class RemoteServer {
   async init(): Promise<void> {
     const saved = (await this.deps.storage.read()) as Partial<StoredRemote> | null
     if (saved && typeof saved === 'object') {
+      const code = typeof saved.code === 'string' && /^\d{6}$/.test(saved.code) ? saved.code : this.state.code
+      const guestCode =
+        typeof saved.guestCode === 'string' && /^\d{6}$/.test(saved.guestCode) && saved.guestCode !== code
+          ? saved.guestCode
+          : generateDistinctPin(code)
       this.state = {
         enabled: saved.enabled !== false,
         serverId: typeof saved.serverId === 'string' && saved.serverId.length >= 8 ? saved.serverId : this.state.serverId,
-        code: typeof saved.code === 'string' && /^\d{6}$/.test(saved.code) ? saved.code : this.state.code,
+        code,
+        guestEnabled: saved.guestEnabled === true,
+        guestCode,
         allowSessionSync: saved.allowSessionSync === true,
         devices: Array.isArray(saved.devices)
           ? saved.devices.filter(
@@ -273,6 +304,7 @@ export class RemoteServer {
   info(): RemoteInfo {
     const addresses = localAddresses().map((a) => a.address)
     const serverName = defaultServerName()
+    const macs = localMacAddresses()
     const qrParams = new URLSearchParams({
       hosts: addresses.join(','),
       port: String(this.port),
@@ -280,19 +312,35 @@ export class RemoteServer {
       id: this.state.serverId,
       name: serverName
     })
+    if (macs.length > 0) qrParams.set('macs', macs.slice(0, 4).join(','))
+    const guestCode = this.state.guestCode && this.state.guestCode !== this.state.code ? this.state.guestCode : generateDistinctPin(this.state.code)
+    const guestQrParams = new URLSearchParams({
+      hosts: addresses.join(','),
+      port: String(this.port),
+      code: guestCode,
+      id: this.state.serverId,
+      name: serverName,
+      role: 'guest'
+    })
+    if (macs.length > 0) guestQrParams.set('macs', macs.slice(0, 4).join(','))
     return {
       enabled: this.state.enabled,
       port: this.port,
       serverId: this.state.serverId,
       serverName,
       addresses,
+      macs,
       code: this.state.code,
       qrPayload: `modernmusic://remote?${qrParams.toString()}`,
+      guestEnabled: this.state.guestEnabled === true,
+      guestCode,
+      guestQrPayload: `modernmusic://remote?${guestQrParams.toString()}`,
       devices: this.state.devices.map(
         (d): RemoteDevice => ({
           id: d.id,
           name: d.name,
           platform: d.platform,
+          role: d.role ?? 'owner',
           connected: this.sockets.has(d.id),
           pairedAt: d.pairedAt,
           lastSeen: d.lastSeen,
@@ -319,7 +367,26 @@ export class RemoteServer {
   }
 
   async newCode(): Promise<RemoteInfo> {
-    this.state.code = String(randomInt(0, 1_000_000)).padStart(6, '0')
+    this.state.code = generateDistinctPin(this.state.guestCode)
+    await this.save()
+    const next = this.info()
+    this.deps.onInfo(next)
+    return next
+  }
+
+  async setGuestEnabled(enabled: boolean): Promise<RemoteInfo> {
+    this.state.guestEnabled = enabled
+    if (!this.state.guestCode || this.state.guestCode === this.state.code) {
+      this.state.guestCode = generateDistinctPin(this.state.code)
+    }
+    await this.save()
+    const next = this.info()
+    this.deps.onInfo(next)
+    return next
+  }
+
+  async newGuestCode(): Promise<RemoteInfo> {
+    this.state.guestCode = generateDistinctPin(this.state.code)
     await this.save()
     const next = this.info()
     this.deps.onInfo(next)
@@ -590,6 +657,8 @@ export class RemoteServer {
       type: 'hello',
       serverId: this.state.serverId,
       serverName: defaultServerName(),
+      role: device.role ?? 'owner',
+      macs: localMacAddresses(),
       activeTarget: this.activeTarget,
       desktopState: this.currentPlaybackSnapshot(),
       library: this.librarySnapshot,
@@ -607,6 +676,7 @@ export class RemoteServer {
       return
     }
     device.lastSeen = Date.now()
+    const isGuest = device.role === 'guest'
     const type = msg.type
     if (type === 'ping') {
       this.sockets.get(device.id)?.sendJson({ type: 'pong', ts: Date.now() })
@@ -614,6 +684,13 @@ export class RemoteServer {
     }
     if (type === 'desktop_command' && msg.command && typeof msg.command === 'object') {
       const cmd = msg.command as RemoteCommand
+      if (isGuest && !isGuestCommandAllowed(cmd)) {
+        this.sockets.get(device.id)?.sendJson({
+          type: 'command_rejected',
+          error: 'Guest mode: only adding songs to the queue is allowed'
+        })
+        return
+      }
       if (this.activeTarget === 'desktop' || cmd.type === 'setLiked' || cmd.type === 'setDisliked') {
         this.deps.onCommand(device.id, device.name, cmd)
       } else if (device.id !== this.activeTarget && cmd.type !== 'loadSnapshot') {
@@ -625,7 +702,13 @@ export class RemoteServer {
       }
       return
     }
+    if (type === 'meta_action' && msg.action && typeof msg.action === 'object') {
+      if (isGuest) return
+      this.deps.onMetaAction?.(device.id, device.name, msg.action as RemoteMetaAction)
+      return
+    }
     if (type === 'phone_state' && msg.state && typeof msg.state === 'object') {
+      if (isGuest) return
       const snap = msg.state as RemotePlaybackSnapshot
       this.phonePlayback.set(device.id, snap)
       this.deps.onPhonePlayback(device.id, snap)
@@ -635,6 +718,13 @@ export class RemoteServer {
       return
     }
     if (type === 'request_target') {
+      if (isGuest) {
+        this.sockets.get(device.id)?.sendJson({
+          type: 'command_rejected',
+          error: 'Guest devices cannot switch output targets'
+        })
+        return
+      }
       const want = msg.target === 'phone' ? device.id : 'desktop'
       const handoff =
         msg.handoff && typeof msg.handoff === 'object'
@@ -707,14 +797,24 @@ export class RemoteServer {
           serverId: this.state.serverId,
           serverName: defaultServerName(),
           port: this.port,
-          nonce: this.issueNonce()
+          nonce: this.issueNonce(),
+          macs: localMacAddresses(),
+          guestEnabled: this.state.guestEnabled === true
         })
       }
 
       if (req.method === 'POST' && path === '/api/pair/prove') {
         const body = (await this.readBody(req)) as { nonce?: unknown; cnonce?: unknown }
         if (!this.validNonce(body.nonce) || typeof body.cnonce !== 'string') return send(400, { error: 'bad request' })
-        return send(200, { smac: hmac(this.state.code, `${body.nonce}.${body.cnonce}`) })
+        const msg = `${body.nonce}.${body.cnonce}`
+        const gsmac =
+          this.state.guestEnabled && this.state.guestCode
+            ? hmac(this.state.guestCode, msg)
+            : undefined
+        return send(200, {
+          smac: hmac(this.state.code, msg),
+          ...(gsmac ? { gsmac } : {})
+        })
       }
 
       if (req.method === 'POST' && path === '/api/pair/confirm') {
@@ -740,8 +840,14 @@ export class RemoteServer {
         ) {
           return send(400, { error: 'bad request' })
         }
-        const expected = hmac(this.state.code, `${body.cnonce}.${body.nonce}`)
-        if (!safeEqual(expected, body.cmac)) {
+        const proofMsg = `${body.cnonce}.${body.nonce}`
+        const ownerExpected = hmac(this.state.code, proofMsg)
+        const guestExpected =
+          this.state.guestEnabled && this.state.guestCode ? hmac(this.state.guestCode, proofMsg) : null
+        let matchedRole: RemoteRole | null = null
+        if (safeEqual(ownerExpected, body.cmac)) matchedRole = 'owner'
+        else if (guestExpected && safeEqual(guestExpected, body.cmac)) matchedRole = 'guest'
+        if (!matchedRole) {
           const prev = this.badPairAttempts.get(ip)
           const now = Date.now()
           const count = (prev && prev.windowUntil > now ? prev.count : 0) + 1
@@ -762,6 +868,7 @@ export class RemoteServer {
           id: body.deviceId,
           name,
           platform,
+          role: matchedRole,
           tokenHash: sha256(token),
           pairedAt: now,
           lastSeen: now
@@ -772,6 +879,8 @@ export class RemoteServer {
         return send(200, {
           ok: true,
           token,
+          role: matchedRole,
+          macs: localMacAddresses(),
           serverId: this.state.serverId,
           serverName: defaultServerName()
         })
@@ -783,11 +892,14 @@ export class RemoteServer {
       const deviceId = String(req.headers['x-device-id'] ?? '')
       const device = this.authenticate(deviceId, token)
       if (!device) return send(401, { error: 'Unauthorized or unpaired device' })
+      const isGuest = device.role === 'guest'
 
       if (req.method === 'GET' && path === '/api/state') {
         return send(200, {
           serverId: this.state.serverId,
           serverName: defaultServerName(),
+          role: device.role ?? 'owner',
+          macs: localMacAddresses(),
           activeTarget: this.activeTarget,
           desktopState: this.desktopState,
           library: this.librarySnapshot,
@@ -795,7 +907,17 @@ export class RemoteServer {
         })
       }
 
+      if (req.method === 'POST' && path === '/api/meta/action') {
+        if (isGuest) return send(403, { error: 'Guest mode cannot modify desktop library metadata' })
+        const body = (await this.readBody(req)) as { action?: unknown }
+        if (body.action && typeof body.action === 'object') {
+          this.deps.onMetaAction?.(device.id, device.name, body.action as RemoteMetaAction)
+        }
+        return send(200, { ok: true })
+      }
+
       if (req.method === 'POST' && path === '/api/session-cookies') {
+        if (isGuest) return send(403, { error: 'Guest mode cannot import account sign-in' })
         let allowed = this.state.allowSessionSync
         if (!allowed) {
           allowed = await new Promise<boolean>((resolve) => {
@@ -872,27 +994,32 @@ export class RemoteServer {
         return send(200, await yt.track(id))
       }
       if (req.method === 'POST' && path === '/api/yt/like') {
+        if (isGuest) return send(403, { error: 'Guest mode: only adding songs to queue is allowed' })
         const body = (await this.readBody(req)) as { videoId?: unknown; liked?: unknown }
         await yt.like(String(body.videoId ?? ''), body.liked === true)
         return send(200, { ok: true })
       }
       if (req.method === 'POST' && path === '/api/yt/dislike') {
+        if (isGuest) return send(403, { error: 'Guest mode: only adding songs to queue is allowed' })
         const body = (await this.readBody(req)) as { videoId?: unknown }
         await yt.dislike(String(body.videoId ?? ''))
         return send(200, { ok: true })
       }
       if (req.method === 'POST' && path === '/api/yt/playlist/add') {
+        if (isGuest) return send(403, { error: 'Guest mode: cannot modify playlists' })
         const body = (await this.readBody(req)) as { id?: unknown; videoIds?: unknown }
         const videoIds = Array.isArray(body.videoIds) ? body.videoIds.map(String) : []
         return send(200, await yt.playlistAdd(String(body.id ?? ''), videoIds))
       }
       if (req.method === 'POST' && path === '/api/yt/playlist/remove') {
+        if (isGuest) return send(403, { error: 'Guest mode: cannot modify playlists' })
         const body = (await this.readBody(req)) as { id?: unknown; items?: unknown }
         const items = Array.isArray(body.items) ? (body.items as PlaylistEntryRef[]) : []
         await yt.playlistRemove(String(body.id ?? ''), items)
         return send(200, { ok: true })
       }
       if (req.method === 'POST' && path === '/api/yt/playlist/move') {
+        if (isGuest) return send(403, { error: 'Guest mode: cannot modify playlists' })
         const body = (await this.readBody(req)) as { id?: unknown; moves?: unknown }
         const moves = Array.isArray(body.moves) ? (body.moves as PlaylistMove[]) : []
         await yt.playlistMove(String(body.id ?? ''), moves)
@@ -902,6 +1029,7 @@ export class RemoteServer {
         return send(200, await yt.libraryPlaylists())
       }
       if (req.method === 'POST' && path === '/api/yt/playlist/create') {
+        if (isGuest) return send(403, { error: 'Guest mode: cannot modify playlists' })
         const body = (await this.readBody(req)) as { title?: unknown; description?: unknown; privacy?: unknown; videoIds?: unknown }
         const videoIds = Array.isArray(body.videoIds) ? body.videoIds.map(String) : []
         const privacy = (body.privacy === 'PUBLIC' || body.privacy === 'UNLISTED' ? body.privacy : 'PRIVATE') as Privacy
@@ -909,6 +1037,7 @@ export class RemoteServer {
         return send(200, { id })
       }
       if (req.method === 'POST' && path === '/api/yt/playlist/edit') {
+        if (isGuest) return send(403, { error: 'Guest mode: cannot modify playlists' })
         const body = (await this.readBody(req)) as { id?: unknown; title?: unknown; description?: unknown; privacy?: unknown }
         const patch: { title?: string; description?: string; privacy?: Privacy } = {}
         if (typeof body.title === 'string') patch.title = body.title
@@ -918,11 +1047,13 @@ export class RemoteServer {
         return send(200, { ok: true })
       }
       if (req.method === 'POST' && path === '/api/yt/playlist/delete') {
+        if (isGuest) return send(403, { error: 'Guest mode: cannot modify playlists' })
         const body = (await this.readBody(req)) as { id?: unknown }
         await yt.playlistDelete(String(body.id ?? ''))
         return send(200, { ok: true })
       }
       if (req.method === 'POST' && path === '/api/yt/library/remove') {
+        if (isGuest) return send(403, { error: 'Guest mode: cannot modify playlists' })
         const body = (await this.readBody(req)) as { id?: unknown }
         await yt.removeFromLibrary(String(body.id ?? ''))
         return send(200, { ok: true })

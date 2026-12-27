@@ -2,13 +2,14 @@
 // playlist containers and slice, sort and filter by artist, genre, tag, album and more.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronDown, Disc3, Download, Filter, ListMusic, Pause, Sparkles, X } from 'lucide-react'
+import { Check, ChevronDown, Disc3, Download, Filter, ListMusic, Pause, Radio, Sparkles, X } from 'lucide-react'
 import type { PlaylistSummary, Track } from '../../../shared/types'
 import { Notice, Spinner } from '../components/Basics'
 import { TrackList } from '../components/TrackList'
 import { artistNames, cx, fmtTotal, plural } from '../lib/util'
 import { LIKED, loadPlaylist, refreshLibrary, useLibrary } from '../state/library'
 import { mergeGenres, useMeta } from '../state/meta'
+import { startMix } from '../state/player'
 import { useRemote } from '../state/remote'
 import { toast } from '../state/ui'
 import { Hero, ListToolbar, PlayButtons } from './Collection'
@@ -66,6 +67,7 @@ export function SongsView(): ReactNode {
   const [includeKnown, setIncludeKnown] = useState(false)
   const [likedOnly, setLikedOnly] = useState(false)
   const [audioOnly, setAudioOnly] = useState(false)
+  const [unheardOnly, setUnheardOnly] = useState(false)
   const [excludedPlaylists, setExcludedPlaylists] = useState<Set<string>>(() => new Set())
   const [sourceOpen, setSourceOpen] = useState(false)
 
@@ -152,9 +154,10 @@ export function SongsView(): ReactNode {
       extracted.tracks.filter((t) => {
         if (likedOnly && !liked[t.videoId]) return false
         if (audioOnly && t.isVideo) return false
+        if (unheardOnly && (stats[t.videoId]?.plays ?? 0) > 0) return false
         return true
       }),
-    [extracted.tracks, likedOnly, audioOnly, liked]
+    [extracted.tracks, likedOnly, audioOnly, unheardOnly, liked, stats]
   )
 
   const categoryBuckets = useMemo(() => {
@@ -353,6 +356,14 @@ export function SongsView(): ReactNode {
         description="Flattens your playlists into one sortable, filterable song list so you can browse without playlist containers by artist, genre, tag, album, or play history."
       >
         <PlayButtons tracks={shown}>
+          <button
+            className="btn big"
+            disabled={shown.length === 0}
+            title="Start a radio mix seeded from the current filtered list"
+            onClick={() => void startMix(shown)}
+          >
+            <Radio size={15} /> Mix
+          </button>
           <div className="scope-wrap" ref={scopeRef}>
             <button className="btn big" onClick={() => setSourceOpen((v) => !v)}>
               <Filter size={15} /> Sources ({activePlaylists.length}/{eligiblePlaylists.length}) <ChevronDown size={14} />
@@ -432,6 +443,13 @@ export function SongsView(): ReactNode {
         </button>
         <button className={cx('chip', audioOnly && 'on')} onClick={() => setAudioOnly(!audioOnly)}>
           Audio only
+        </button>
+        <button
+          className={cx('chip', unheardOnly && 'on')}
+          title="Songs in your playlists with zero recorded plays yet"
+          onClick={() => setUnheardOnly(!unheardOnly)}
+        >
+          Unheard gems
         </button>
       </ListToolbar>
 

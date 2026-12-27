@@ -4,6 +4,8 @@ import { useEffect } from 'react'
 import { setLiked, useLibrary } from '../state/library'
 import { currentItem, cycleRepeat, next, prev, restoreQueue, seek, setVolume, toggle, toggleMute, toggleShuffle, usePlayer } from '../state/player'
 import { closeModal, closeVisual, goBack, goForward, openModal, openVisual, toast, togglePalette, toggleQueue, useUI } from '../state/ui'
+import { quickToggleOutputTarget } from '../state/remote'
+import { openConnect } from './ConnectDialog'
 import { Modal } from './Dialogs'
 
 interface Shortcut {
@@ -24,6 +26,7 @@ export const keyName = (keys: string): string => (MAC ? keys.replace('Ctrl', 'âŒ
 
 const plain = (key: string) => (e: KeyboardEvent) => !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === key
 const ctrl = (key: string) => (e: KeyboardEvent) => mainKey(e) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === key
+const ctrlShift = (key: string) => (e: KeyboardEvent) => mainKey(e) && !e.altKey && e.shiftKey && e.key.toLowerCase() === key
 const alt = (key: string) => (e: KeyboardEvent) => e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === key
 
 const nudge = (seconds: number): void => {
@@ -74,6 +77,7 @@ const GROUPS: { title: string; list: Shortcut[] }[] = [
       { keys: 'Y', what: 'Lyrics', match: plain('y'), run: () => useUI.setState((s) => ({ queueOpen: true, lyricsOpen: !(s.queueOpen && s.lyricsOpen) })) },
       { keys: 'V', what: 'Visualizer', match: plain('v'), run: () => (useUI.getState().visualOpen ? closeVisual() : openVisual()) },
       { keys: 'I', what: 'Mini player', match: plain('i'), run: () => void window.api.mini('open') },
+      { keys: 'Ctrl + Shift + D', what: 'Switch output device', match: ctrlShift('d'), run: () => void quickToggleOutputTarget().then((ok) => { if (!ok) openConnect() }) },
       { keys: 'Ctrl + Z', what: 'Bring back the last queue', match: ctrl('z'), run: () => restoreQueue() },
       { keys: '?', what: 'This list', match: (e) => e.key === '?' && !e.ctrlKey && !e.altKey, run: () => openShortcuts() }
     ]

@@ -13,6 +13,8 @@ import com.modernmusic.android.model.TrackStat
 import com.modernmusic.android.player.GenreClient
 import com.modernmusic.android.player.LyricsClient
 import com.modernmusic.android.player.SmartEvaluator
+import com.modernmusic.android.remote.DesktopRemoteClient
+import com.modernmusic.android.remote.WakeOnLan
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -98,5 +100,24 @@ class CoreUnitTests {
       )
     )
     assertEquals("Rock", picked)
+  }
+
+  @Test
+  fun wolPacketAndGuestQrPayloadParseCorrectly() {
+    val pkt = WakeOnLan.buildMagicPacket("AA:BB:CC:DD:EE:FF")
+    assertTrue(pkt != null && pkt.size == 102)
+    assertEquals(0xFF.toByte(), pkt!![0])
+    assertEquals(0xAA.toByte(), pkt[6])
+    assertEquals(0xFF.toByte(), pkt[101])
+    assertEquals(null, WakeOnLan.buildMagicPacket("00:00:00:00:00:00"))
+    assertEquals(null, WakeOnLan.buildMagicPacket("not-a-mac"))
+
+    val qr = DesktopRemoteClient.parseQrPayload(
+      "modernmusic://remote?hosts=192.168.1.40&port=8810&code=654321&id=pc1&name=Studio&role=guest&macs=aa:bb:cc:dd:ee:ff"
+    )
+    assertTrue(qr != null)
+    assertEquals("guest", qr!!.role)
+    assertEquals(listOf("aa:bb:cc:dd:ee:ff"), qr.macs)
+    assertEquals("654321", qr.code)
   }
 }

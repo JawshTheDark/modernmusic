@@ -3,7 +3,7 @@
 // passes button presses back to it.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Heart, Maximize2, Music, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-react'
+import { Cast, Heart, Maximize2, Music, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-react'
 import type { NowPlaying } from '../../../shared/types'
 import { cx, fmtTime } from '../lib/util'
 import { usePlayer } from '../state/player'
@@ -88,6 +88,15 @@ export function Mini(): ReactNode {
             </div>
             <div className="mini-artist">{now?.ad ? 'Advertisement from YouTube' : now?.artist}</div>
           </div>
+          <button
+            className={cx('mini-target', now?.target && 'on')}
+            title={now?.target ? `Playing on ${now.target} — click to switch back to this PC` : 'Switch output device'}
+            aria-label="Switch output device"
+            onClick={() => window.api.miniDo('target')}
+          >
+            <Cast size={12} />
+            {now?.target && <span>{now.target}</span>}
+          </button>
           <button className="icon-btn small" title="Back to the full window" aria-label="Back to the full window" onClick={() => void window.api.mini('expand')}>
             <Maximize2 size={14} />
           </button>

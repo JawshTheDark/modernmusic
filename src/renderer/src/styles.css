@@ -3553,6 +3553,36 @@ kbd {
   color: #fff;
 }
 
+.mini-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  font-weight: 600;
+  max-width: 112px;
+  flex-shrink: 0;
+}
+
+.mini-target span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mini-target:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.mini-target.on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .mini-controls {
   display: flex;
   align-items: center;

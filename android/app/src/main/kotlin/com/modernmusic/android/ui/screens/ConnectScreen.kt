@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Smartphone
@@ -38,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -87,10 +89,12 @@ fun ConnectScreen(
   val scanning by coordinator.mdns.scanning.collectAsState()
   val pageState by coordinator.engine.pageState.collectAsState()
   val account by coordinator.account.collectAsState()
+  val hostRole by coordinator.hostRole.collectAsState()
 
   val scope = rememberCoroutineScope()
   var pairedList by remember(connectedDesktop, connStatus) { mutableStateOf(coordinator.prefs.pairedDesktops) }
   var transferOnSwitch by remember { mutableStateOf(true) }
+  var autoBtHandoff by remember { mutableStateOf(coordinator.prefs.autoBluetoothHandoff) }
   var showQrScanner by remember { mutableStateOf(false) }
   var showManual by remember { mutableStateOf(false) }
   var showSignInWeb by remember { mutableStateOf(false) }
@@ -103,17 +107,17 @@ fun ConnectScreen(
   var syncBusy by remember { mutableStateOf(false) }
   var deviceName by remember { mutableStateOf(coordinator.prefs.deviceName) }
 
-  fun pairHosts(hosts: List<String>, port: Int, pin: String) {
+  fun pairHosts(hosts: List<String>, port: Int, pin: String, extraMacs: List<String> = emptyList()) {
     scope.launch {
       pairingBusy = true
-      runCatching { coordinator.remote.pairAndConnect(hosts, port, pin) }
+      runCatching { coordinator.remote.pairAndConnect(hosts, port, pin, extraMacs = extraMacs) }
         .onSuccess { d ->
           pairedList = coordinator.prefs.pairedDesktops
           pinTarget = null
           pinInput = ""
           manualPin = ""
           showManual = false
-          coordinator.toast("Paired with ${d.serverName}")
+          coordinator.toast(if (d.role == "guest") "Joined ${d.serverName} as Guest" else "Paired with ${d.serverName}")
         }
         .onFailure { err ->
           coordinator.toast(err.message ?: "Pairing failed")
@@ -124,14 +128,14 @@ fun ConnectScreen(
 
   pendingQr?.let { qr ->
     onConsumePendingQr()
-    pairHosts(qr.hosts, qr.port, qr.code)
+    pairHosts(qr.hosts, qr.port, qr.code, qr.macs)
   }
 
   if (showQrScanner) {
     QrScannerDialog(
       onScanned = { qr ->
         showQrScanner = false
-        pairHosts(qr.hosts, qr.port, qr.code)
+        pairHosts(qr.hosts, qr.port, qr.code, qr.macs)
       },
       onDismiss = { showQrScanner = false }
     )
@@ -200,23 +204,27 @@ fun ConnectScreen(
         Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
           Text("Where music plays", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = TextPrimary)
 
+          val deskConnected = connStatus == RemoteConnectionStatus.CONNECTED && connectedDesktop != null
+          val isGuest = deskConnected && hostRole == "guest"
+
           TargetCard(
             icon = { Icon(Icons.Rounded.Smartphone, null, tint = if (outputMode == OutputMode.PHONE) AccentPink else TextMuted) },
             title = "This Phone (${deviceName.ifBlank { "Android" }})",
-            subtitle = if (outputMode == OutputMode.PHONE) {
-              if (connStatus == RemoteConnectionStatus.CONNECTED) "Playing here • Desktop can control this phone" else "Playing locally on this phone"
-            } else {
-              "Tap to switch playback to this phone"
+            subtitle = when {
+              isGuest -> "Guest mode: add songs to desktop queue"
+              outputMode == OutputMode.PHONE -> if (connStatus == RemoteConnectionStatus.CONNECTED) "Playing here • Desktop can control this phone" else "Playing locally on this phone"
+              else -> "Tap to switch playback to this phone"
             },
             active = outputMode == OutputMode.PHONE,
+            enabled = !isGuest,
             onClick = { coordinator.switchToPhone(transferOnSwitch) }
           )
 
-          val deskConnected = connStatus == RemoteConnectionStatus.CONNECTED && connectedDesktop != null
           TargetCard(
             icon = { Icon(Icons.Rounded.Laptop, null, tint = if (outputMode == OutputMode.DESKTOP && deskConnected) AccentPink else TextMuted) },
-            title = connectedDesktop?.serverName ?: "Desktop Player",
+            title = (connectedDesktop?.serverName ?: "Desktop Player") + if (isGuest) " (Guest)" else "",
             subtitle = when {
+              isGuest -> "Guest queue-only mode • Play Next / Add to Queue active"
               outputMode == OutputMode.DESKTOP && deskConnected -> "Remote control mode active"
               deskConnected -> "Connected • Tap to control desktop"
               connStatus == RemoteConnectionStatus.CONNECTING || connStatus == RemoteConnectionStatus.RECONNECTING -> "Connecting to desktop…"
@@ -373,7 +381,14 @@ fun ConnectScreen(
                 Icon(Icons.Rounded.Laptop, null, tint = if (isConn) AccentPink else TextMuted)
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                  Text(d.serverName, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(d.serverName, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (d.role == "guest") {
+                      Surface(color = AccentSoft, shape = RoundedCornerShape(999.dp)) {
+                        Text("Guest", style = MaterialTheme.typography.labelSmall, color = AccentPink, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
+                      }
+                    }
+                  }
                   Text("${d.hosts.firstOrNull().orEmpty()}:${d.port}", style = MaterialTheme.typography.bodySmall, color = TextMuted)
                 }
                 if (isConn) {
@@ -381,6 +396,16 @@ fun ConnectScreen(
                     Icon(Icons.Rounded.LinkOff, contentDescription = "Disconnect", tint = TextMuted)
                   }
                 } else {
+                  if (d.macs.isNotEmpty()) {
+                    IconButton(onClick = {
+                      scope.launch {
+                        runCatching { coordinator.wakeDesktop(d) }
+                          .onFailure { coordinator.toast(it.message ?: "Wake failed") }
+                      }
+                    }) {
+                      Icon(Icons.Rounded.PowerSettingsNew, contentDescription = "Wake PC", tint = AccentPink)
+                    }
+                  }
                   TextButton(onClick = { coordinator.remote.connect(d) }) {
                     Text("Connect", color = AccentPink)
                   }
@@ -427,7 +452,25 @@ fun ConnectScreen(
             color = TextMuted
           )
 
-          if (connStatus == RemoteConnectionStatus.CONNECTED) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+          ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+              Text("Auto-switch on Bluetooth", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+              Text("Move playback from Desktop to phone when earbuds connect", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+            }
+            Switch(
+              checked = autoBtHandoff,
+              onCheckedChange = {
+                autoBtHandoff = it
+                coordinator.prefs.autoBluetoothHandoff = it
+              }
+            )
+          }
+
+          if (connStatus == RemoteConnectionStatus.CONNECTED && hostRole != "guest") {
             Button(
               enabled = !syncBusy,
               onClick = {

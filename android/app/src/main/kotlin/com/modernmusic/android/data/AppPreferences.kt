@@ -44,6 +44,10 @@ class AppPreferences(context: Context) {
     get() = prefs.getBoolean("allow_guest", false)
     set(value) = prefs.edit().putBoolean("allow_guest", value).apply()
 
+  var autoBluetoothHandoff: Boolean
+    get() = prefs.getBoolean("auto_bluetooth_handoff", false)
+    set(value) = prefs.edit().putBoolean("auto_bluetooth_handoff", value).apply()
+
   var pairedDesktops: List<PairedDesktop>
     get() {
       val raw = prefs.getString("paired_desktops", null) ?: return emptyList()

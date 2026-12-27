@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Stop
@@ -121,6 +122,8 @@ fun SongListScreen(
   val playback by coordinator.playback.collectAsState()
   val genreProgress by coordinator.genreProgress.collectAsState()
   val extractProgress by coordinator.extractProgress.collectAsState()
+  val stats by coordinator.stats.collectAsState()
+  val knownTracks by coordinator.knownTracks.collectAsState()
   val playingId = playback.queue.getOrNull(playback.index)?.track?.videoId
 
   var filter by remember { mutableStateOf("") }
@@ -136,6 +139,7 @@ fun SongListScreen(
   var includeKnown by remember { mutableStateOf(false) }
   var likedOnly by remember { mutableStateOf(false) }
   var audioOnly by remember { mutableStateOf(false) }
+  var unheardOnly by remember { mutableStateOf(false) }
   var excludedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
   var sourcesOpen by remember { mutableStateOf(false) }
   var genreEditTrack by remember { mutableStateOf<Track?>(null) }
@@ -144,15 +148,6 @@ fun SongListScreen(
   val tags = remember(meta) { meta?.tags.orEmpty() }
   val tagById = remember(tags) { tags.associateBy { it.id } }
   val trackTags = remember(meta) { meta?.trackTags.orEmpty() }
-  val stats = remember(meta, coordinator.prefs.localStats) {
-    meta?.stats?.takeIf { it.isNotEmpty() } ?: coordinator.prefs.localStats
-  }
-  val knownTracks = remember(meta, coordinator.prefs.knownTracks) {
-    val combined = linkedMapOf<String, Track>()
-    meta?.known?.values?.forEach { combined[it.videoId] = it }
-    coordinator.prefs.knownTracks.values.forEach { combined.putIfAbsent(it.videoId, it) }
-    combined
-  }
 
   val eligiblePlaylists = remember(playlists, includeLiked, includeHidden, hiddenSet) {
     playlists.filter { p ->
@@ -195,10 +190,11 @@ fun SongListScreen(
   val allExtracted = extracted.first
   val membership = extracted.second
 
-  val baseTracks = remember(allExtracted, likedOnly, audioOnly, likedIds) {
+  val baseTracks = remember(allExtracted, likedOnly, audioOnly, unheardOnly, likedIds, stats) {
     allExtracted.filter { t ->
       if (likedOnly && !likedIds.contains(t.videoId)) return@filter false
       if (audioOnly && t.isVideo == true) return@filter false
+      if (unheardOnly && (stats[t.videoId]?.plays ?: 0) > 0) return@filter false
       true
     }
   }
@@ -461,6 +457,14 @@ fun SongListScreen(
               Spacer(Modifier.width(4.dp))
               Text("Shuffle")
             }
+            OutlinedButton(
+              onClick = { coordinator.startMix(shown) },
+              enabled = shown.isNotEmpty()
+            ) {
+              Icon(Icons.Rounded.Radio, null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Mix")
+            }
           }
 
           Spacer(Modifier.height(8.dp))
@@ -565,6 +569,12 @@ fun SongListScreen(
               selected = audioOnly,
               onClick = { audioOnly = !audioOnly },
               label = { Text("Audio") },
+              colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AccentSoft, selectedLabelColor = AccentPink)
+            )
+            FilterChip(
+              selected = unheardOnly,
+              onClick = { unheardOnly = !unheardOnly },
+              label = { Text("Unheard") },
               colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AccentSoft, selectedLabelColor = AccentPink)
             )
           }

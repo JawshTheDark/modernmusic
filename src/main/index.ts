@@ -85,7 +85,7 @@ function setNow(next: NowPlaying | null): void {
 }
 
 const STATUSES = new Set(['playing', 'paused', 'loading'])
-const MINI_ACTIONS = new Set<string>(['toggle', 'next', 'prev', 'seek', 'volume', 'mute', 'like'] satisfies MiniAction[])
+const MINI_ACTIONS = new Set<string>(['toggle', 'next', 'prev', 'seek', 'volume', 'mute', 'like', 'target'] satisfies MiniAction[])
 
 /** Where the companion extension's unpacked files ship. */
 function bundledExtensionDir(): string {
@@ -588,6 +588,7 @@ function createWindow(): void {
     },
     onPhonePlayback: (deviceId, state) => send({ type: 'remote-playback', deviceId, state }),
     onSyncPrompt: (deviceId, deviceName) => send({ type: 'remote-sync-prompt', deviceId, deviceName }),
+    onMetaAction: (_deviceId, _deviceName, action) => send({ type: 'remote-meta-action', action }),
     onVizSub: () => syncVizState(),
     onVizFrame: (bins, wave) => {
       if (localVizWanted && !isLocalOutputAllowed()) send({ type: 'audio', bins, wave })
@@ -611,6 +612,7 @@ function createWindow(): void {
       syncOutputSilence()
       send({ type: 'peer-target', activeTarget, handoff })
     },
+    onError: (error) => send({ type: 'remote-error', error }),
     onVizSub: () => syncVizState(),
     onVizFrame: (bins, wave) => {
       if (localVizWanted && !isLocalOutputAllowed()) send({ type: 'audio', bins, wave })
@@ -871,6 +873,12 @@ function registerIpc(): void {
       case 'newCode':
         if (!remote) throw new Error('Remote service unavailable')
         return remote.newCode()
+      case 'setGuestEnabled':
+        if (!remote) throw new Error('Remote service unavailable')
+        return remote.setGuestEnabled(args[0] === true)
+      case 'newGuestCode':
+        if (!remote) throw new Error('Remote service unavailable')
+        return remote.newGuestCode()
       case 'setAllowSessionSync':
         if (!remote) throw new Error('Remote service unavailable')
         return remote.setAllowSessionSync(args[0] === true)
@@ -907,6 +915,9 @@ function registerIpc(): void {
       case 'peerForget':
         if (!remoteClient) throw new Error('Remote client unavailable')
         return remoteClient.forget(String(args[0] ?? ''))
+      case 'peerWake':
+        if (!remoteClient) throw new Error('Remote client unavailable')
+        return remoteClient.wakeHost(String(args[0] ?? ''))
       case 'peerControl':
         if (!remoteClient) throw new Error('Remote client unavailable')
         return remoteClient.setControlMode(args[0] === 'remote' ? 'remote' : 'local', args[1] !== false, args[2] as RemotePlaybackSnapshot | undefined)
@@ -935,6 +946,12 @@ function registerIpc(): void {
   ipcMain.on('remote:meta', (event, snapshot: RemoteMetaSnapshot) => {
     if (!win || event.sender !== win.webContents || !remote) return
     remote.pushMeta(snapshot)
+  })
+  ipcMain.on('remote:peerMetaAction', (event, action) => {
+    if (!win || event.sender !== win.webContents || !remoteClient) return
+    if (action && typeof action === 'object') {
+      remoteClient.sendMetaAction(action as import('../shared/types').RemoteMetaAction)
+    }
   })
 
   ipcMain.on('now', (event, raw: NowPlaying | null) => {

@@ -204,6 +204,8 @@ export type AppEvent =
   | { type: 'remote-sync-prompt'; deviceId: string; deviceName: string }
   | { type: 'peer-state'; state: RemoteClientState }
   | { type: 'peer-target'; activeTarget: 'desktop' | string; handoff: RemotePlaybackSnapshot | null }
+  | { type: 'remote-meta-action'; action: RemoteMetaAction }
+  | { type: 'remote-error'; error: string }
 
 /** What is playing right now, as the interface tells the main process (for the mini player,
  *  Discord, notifications, scrobbling and the taskbar buttons). */
@@ -224,9 +226,10 @@ export interface NowPlaying {
   liked: boolean
   volume: number
   muted: boolean
+  target?: string
 }
 
-export type MiniAction = 'toggle' | 'next' | 'prev' | 'seek' | 'volume' | 'mute' | 'like'
+export type MiniAction = 'toggle' | 'next' | 'prev' | 'seek' | 'volume' | 'mute' | 'like' | 'target'
 
 /** Settings the main process acts on. */
 export interface Prefs {
@@ -437,10 +440,13 @@ export interface RemotePlaybackSnapshot {
   updatedAt: number
 }
 
+export type RemoteRole = 'owner' | 'guest'
+
 export interface RemoteDevice {
   id: string
   name: string
   platform: 'android' | 'desktop' | 'unknown'
+  role?: RemoteRole
   connected: boolean
   pairedAt: number
   lastSeen: number
@@ -462,6 +468,8 @@ export interface PairedHost {
   port: number
   token: string
   lastConnectedAt: number
+  macs?: string[]
+  role?: RemoteRole
 }
 
 export type RemotePeerStatus = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
@@ -479,6 +487,7 @@ export interface RemoteClientState {
   hostLibrary: RemoteLibrarySnapshot | null
   hostMeta: RemoteMetaSnapshot | null
   hostActiveTarget: 'desktop' | string
+  hostRole?: RemoteRole
   error: string | null
 }
 
@@ -488,8 +497,12 @@ export interface RemoteInfo {
   serverId: string
   serverName: string
   addresses: string[]
+  macs?: string[]
   code: string
   qrPayload: string
+  guestEnabled?: boolean
+  guestCode?: string
+  guestQrPayload?: string
   devices: RemoteDevice[]
   activeTarget: 'desktop' | string
   allowSessionSync: boolean
@@ -553,6 +566,22 @@ export interface RemoteMetaSnapshot {
   genres?: Record<string, string>
 }
 
+export type RemoteMetaAction =
+  | { type: 'recordPlay'; track: Track; at?: number }
+  | { type: 'remember'; tracks: Track[] }
+  | { type: 'setFolder'; folder: { id: string; name: string; open: boolean } }
+  | { type: 'deleteFolder'; id: string }
+  | { type: 'place'; key: string; folderId: string | null }
+  | { type: 'addTag'; tag: { id: string; name: string; color: string } }
+  | { type: 'updateTag'; id: string; patch: { name?: string; color?: string } }
+  | { type: 'deleteTag'; id: string }
+  | { type: 'setTag'; tracks: Track[]; tagId: string; on: boolean }
+  | { type: 'saveSmart'; playlist: RemoteMetaSnapshot['smart'][number] }
+  | { type: 'deleteSmart'; id: string }
+  | { type: 'setHidden'; id: string; hidden: boolean }
+  | { type: 'setGenre'; tracks: Track[]; genre: string | null }
+  | { type: 'mergeGenres'; patch: Record<string, string> }
+
 /** What the preload script exposes on `window.api`. */
 export interface Bridge {
   /** the operating system the app is running on ('win32', 'linux', …) */
@@ -601,6 +630,8 @@ export interface Bridge {
     info(): Promise<RemoteInfo>
     setEnabled(enabled: boolean): Promise<RemoteInfo>
     newCode(): Promise<RemoteInfo>
+    setGuestEnabled(enabled: boolean): Promise<RemoteInfo>
+    newGuestCode(): Promise<RemoteInfo>
     setAllowSessionSync(allow: boolean): Promise<RemoteInfo>
     unpair(deviceId: string): Promise<RemoteInfo>
     selectTarget(target: 'desktop' | string, handoffSnapshot?: RemotePlaybackSnapshot): Promise<RemoteInfo>
@@ -611,14 +642,16 @@ export interface Bridge {
     respondSessionSync(deviceId: string, allow: boolean): Promise<void>
     peerState(): Promise<RemoteClientState>
     peerDiscover(): Promise<DiscoveredHost[]>
-    peerPair(input: { hosts: string[]; port: number; code: string; serverId?: string; serverName?: string }): Promise<RemoteClientState>
+    peerPair(input: { hosts: string[]; port: number; code: string; serverId?: string; serverName?: string; macs?: string[] }): Promise<RemoteClientState>
     peerPairUri(uri: string): Promise<RemoteClientState>
     peerConnect(serverId: string): Promise<RemoteClientState>
     peerDisconnect(): Promise<RemoteClientState>
     peerForget(serverId: string): Promise<RemoteClientState>
+    peerWake(serverId: string): Promise<number>
     peerControl(mode: 'local' | 'remote', transfer?: boolean, handoffSnapshot?: RemotePlaybackSnapshot): Promise<RemoteClientState>
     peerCommand(command: RemoteCommand): Promise<void>
     peerPushPlayback(snapshot: RemotePlaybackSnapshot): void
+    peerMetaAction(action: RemoteMetaAction): void
     peerImportSession(): Promise<number>
   }
   openExternal(url: string): Promise<void>

@@ -2,7 +2,7 @@
 // It lives only on this computer (meta.json in the app's data folder).
 
 import { create } from 'zustand'
-import type { Track } from '../../../shared/types'
+import type { RemoteMetaAction, Track } from '../../../shared/types'
 import { debounce, uid } from '../lib/util'
 
 export interface Folder {
@@ -80,6 +80,17 @@ export const useMeta = create<MetaState>(() => initial)
 const set = useMeta.setState
 const get = useMeta.getState
 
+let remoteMetaHook: ((action: RemoteMetaAction) => void) | null = null
+let suppressRemoteHook = false
+
+export function registerRemoteMetaHook(fn: ((action: RemoteMetaAction) => void) | null): void {
+  remoteMetaHook = fn
+}
+
+function emitMetaAction(action: RemoteMetaAction): void {
+  if (!suppressRemoteHook) remoteMetaHook?.(action)
+}
+
 export async function hydrateMeta(): Promise<void> {
   const saved = (await window.api.readStore('meta')) as Partial<MetaState> | null
   if (saved && typeof saved === 'object') set({ ...initial, ...saved })
@@ -152,18 +163,21 @@ export function remember(tracks: Track[]): void {
     next ??= { ...known }
     next[t.videoId] = { ...old, ...bare(t) }
   }
-  if (next) set({ known: next })
+  if (next) {
+    set({ known: next })
+    emitMetaAction({ type: 'remember', tracks: tracks.map(bare) })
+  }
 }
 
-export function recordPlay(track: Track): void {
+export function recordPlay(track: Track, at = Date.now()): void {
   remember([track])
   const stats = get().stats
   const old = stats[track.videoId]
-  const now = Date.now()
   set({
-    stats: { ...stats, [track.videoId]: { plays: (old?.plays ?? 0) + 1, last: now } },
-    plays: [...get().plays.slice(-(PLAY_LOG_MAX - 1)), [track.videoId, now]]
+    stats: { ...stats, [track.videoId]: { plays: (old?.plays ?? 0) + 1, last: Math.max(old?.last ?? 0, at) } },
+    plays: [...get().plays.slice(-(PLAY_LOG_MAX - 1)), [track.videoId, at]]
   })
+  emitMetaAction({ type: 'recordPlay', track: bare(track), at })
 }
 
 // ---- folders ----
@@ -171,20 +185,38 @@ export function recordPlay(track: Track): void {
 export function addFolder(name: string): string {
   const folder: Folder = { id: uid(), name, open: true }
   set({ folders: [...get().folders, folder] })
+  emitMetaAction({ type: 'setFolder', folder })
   return folder.id
 }
 
 export function renameFolder(id: string, name: string): void {
-  set({ folders: get().folders.map((f) => (f.id === id ? { ...f, name } : f)) })
+  let updated: Folder | undefined
+  set({
+    folders: get().folders.map((f) => {
+      if (f.id !== id) return f
+      updated = { ...f, name }
+      return updated
+    })
+  })
+  if (updated) emitMetaAction({ type: 'setFolder', folder: updated })
 }
 
 export function toggleFolder(id: string): void {
-  set({ folders: get().folders.map((f) => (f.id === id ? { ...f, open: !f.open } : f)) })
+  let updated: Folder | undefined
+  set({
+    folders: get().folders.map((f) => {
+      if (f.id !== id) return f
+      updated = { ...f, open: !f.open }
+      return updated
+    })
+  })
+  if (updated) emitMetaAction({ type: 'setFolder', folder: updated })
 }
 
 export function deleteFolder(id: string): void {
   const placement = Object.fromEntries(Object.entries(get().placement).filter(([, folderId]) => folderId !== id))
   set({ folders: get().folders.filter((f) => f.id !== id), placement })
+  emitMetaAction({ type: 'deleteFolder', id })
 }
 
 export function place(key: string, folderId: string | null): void {
@@ -192,6 +224,7 @@ export function place(key: string, folderId: string | null): void {
   if (folderId) placement[key] = folderId
   else delete placement[key]
   set({ placement })
+  emitMetaAction({ type: 'place', key, folderId })
 }
 
 // ---- tags ----
@@ -202,11 +235,13 @@ export function addTag(name: string): string {
   if (existing) return existing.id
   const tag: Tag = { id: uid(), name, color: TAG_COLORS[tags.length % TAG_COLORS.length] }
   set({ tags: [...tags, tag] })
+  emitMetaAction({ type: 'addTag', tag })
   return tag.id
 }
 
 export function updateTag(id: string, patch: Partial<Pick<Tag, 'name' | 'color'>>): void {
   set({ tags: get().tags.map((t) => (t.id === id ? { ...t, ...patch } : t)) })
+  emitMetaAction({ type: 'updateTag', id, patch })
 }
 
 export function deleteTag(id: string): void {
@@ -216,6 +251,7 @@ export function deleteTag(id: string): void {
     if (rest.length) trackTags[videoId] = rest
   }
   set({ tags: get().tags.filter((t) => t.id !== id), trackTags })
+  emitMetaAction({ type: 'deleteTag', id })
 }
 
 export function setTag(tracks: Track[], tagId: string, on: boolean): void {
@@ -232,6 +268,7 @@ export function setTag(tracks: Track[], tagId: string, on: boolean): void {
     }
   }
   set({ trackTags })
+  emitMetaAction({ type: 'setTag', tracks: tracks.map(bare), tagId, on })
 }
 
 // ---- smart playlists ----
@@ -239,12 +276,14 @@ export function setTag(tracks: Track[], tagId: string, on: boolean): void {
 export function saveSmart(playlist: SmartPlaylist): void {
   const smart = get().smart
   set({ smart: smart.some((s) => s.id === playlist.id) ? smart.map((s) => (s.id === playlist.id ? playlist : s)) : [...smart, playlist] })
+  emitMetaAction({ type: 'saveSmart', playlist })
 }
 
 export function deleteSmart(id: string): void {
   const placement = { ...get().placement }
   delete placement['smart:' + id]
   set({ smart: get().smart.filter((s) => s.id !== id), placement })
+  emitMetaAction({ type: 'deleteSmart', id })
 }
 
 // ---- hidden playlists / mixes ----
@@ -253,10 +292,12 @@ export function deleteSmart(id: string): void {
 export function hidePlaylist(id: string): void {
   if (get().hidden.includes(id)) return
   set({ hidden: [...get().hidden, id] })
+  emitMetaAction({ type: 'setHidden', id, hidden: true })
 }
 
 export function unhidePlaylist(id: string): void {
   set({ hidden: get().hidden.filter((x) => x !== id) })
+  emitMetaAction({ type: 'setHidden', id, hidden: false })
 }
 
 // ---- genres ----
@@ -270,9 +311,79 @@ export function setGenre(tracks: Track[], genre: string | null): void {
     else delete genres[t.videoId]
   }
   set({ genres })
+  emitMetaAction({ type: 'setGenre', tracks: tracks.map(bare), genre })
 }
 
 export function mergeGenres(patch: Record<string, string>): void {
   if (Object.keys(patch).length === 0) return
   set({ genres: { ...get().genres, ...patch } })
+  emitMetaAction({ type: 'mergeGenres', patch })
+}
+
+/** Applies a metadata mutation synced from a paired device without re-emitting back. */
+export function applyRemoteMetaAction(action: RemoteMetaAction): void {
+  suppressRemoteHook = true
+  try {
+    switch (action.type) {
+      case 'recordPlay': {
+        const at = typeof action.at === 'number' && action.at > 0 ? action.at : Date.now()
+        const prevPlays = get().plays
+        const duplicate = prevPlays.some(([vid, ts]) => vid === action.track.videoId && Math.abs(ts - at) < 8_000)
+        if (!duplicate) recordPlay(action.track, at)
+        else remember([action.track])
+        return
+      }
+      case 'remember':
+        remember(action.tracks)
+        return
+      case 'setFolder': {
+        const folders = get().folders
+        const exists = folders.some((f) => f.id === action.folder.id)
+        set({
+          folders: exists
+            ? folders.map((f) => (f.id === action.folder.id ? action.folder : f))
+            : [...folders, action.folder]
+        })
+        return
+      }
+      case 'deleteFolder':
+        deleteFolder(action.id)
+        return
+      case 'place':
+        place(action.key, action.folderId)
+        return
+      case 'addTag': {
+        const tags = get().tags
+        if (!tags.some((t) => t.id === action.tag.id)) set({ tags: [...tags, action.tag] })
+        return
+      }
+      case 'updateTag':
+        updateTag(action.id, action.patch)
+        return
+      case 'deleteTag':
+        deleteTag(action.id)
+        return
+      case 'setTag':
+        setTag(action.tracks, action.tagId, action.on)
+        return
+      case 'saveSmart':
+        saveSmart(action.playlist as SmartPlaylist)
+        return
+      case 'deleteSmart':
+        deleteSmart(action.id)
+        return
+      case 'setHidden':
+        if (action.hidden) hidePlaylist(action.id)
+        else unhidePlaylist(action.id)
+        return
+      case 'setGenre':
+        setGenre(action.tracks, action.genre)
+        return
+      case 'mergeGenres':
+        mergeGenres(action.patch)
+        return
+    }
+  } finally {
+    suppressRemoteHook = false
+  }
 }

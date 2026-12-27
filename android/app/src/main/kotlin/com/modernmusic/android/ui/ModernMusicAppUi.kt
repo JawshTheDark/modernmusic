@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Laptop
@@ -41,6 +42,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -370,6 +372,41 @@ fun ModernMusicRoot(
       },
       onDismiss = { nowPlayingExpanded = false }
     )
+  }
+
+  val btPromptOverlay by coordinator.bluetoothPrompt.collectAsState()
+
+  AnimatedVisibility(
+    visible = btPromptOverlay != null,
+    enter = fadeIn() + slideInVertically { -it },
+    exit = fadeOut() + slideOutVertically { -it },
+    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp, start = 16.dp, end = 16.dp)
+  ) {
+    btPromptOverlay?.let { devName ->
+      Surface(
+        color = RaisedDark.copy(alpha = 0.97f),
+        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 8.dp
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          Icon(Icons.Rounded.BluetoothAudio, null, tint = AccentPink, modifier = Modifier.size(20.dp))
+          Column(modifier = Modifier.weight(1f)) {
+            Text("$devName connected", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = TextPrimary, maxLines = 1)
+            Text("Switch desktop playback to phone?", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+          }
+          TextButton(onClick = { coordinator.acceptBluetoothPrompt() }) {
+            Text("Switch", color = AccentPink)
+          }
+          TextButton(onClick = { coordinator.dismissBluetoothPrompt() }) {
+            Text("Stay", color = TextMuted)
+          }
+        }
+      }
+    }
   }
 
   AnimatedVisibility(

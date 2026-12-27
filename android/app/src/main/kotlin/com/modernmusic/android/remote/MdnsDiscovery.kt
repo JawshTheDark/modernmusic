@@ -18,7 +18,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.net.Inet4Address
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class MdnsDiscovery(context: Context) {
   companion object {
@@ -142,24 +144,21 @@ class MdnsDiscovery(context: Context) {
 
     scope.launch {
       resolveMutex.withLock {
-        val lock = Object()
-        var done = false
+        val latch = CountDownLatch(1)
         nsdManager.resolveService(
           serviceInfo,
           object : NsdManager.ResolveListener {
             override fun onResolveFailed(info: NsdServiceInfo?, errorCode: Int) {
-              synchronized(lock) { done = true; lock.notifyAll() }
+              latch.countDown()
             }
 
             override fun onServiceResolved(resolved: NsdServiceInfo) {
               recordResolved(resolved)
-              synchronized(lock) { done = true; lock.notifyAll() }
+              latch.countDown()
             }
           }
         )
-        synchronized(lock) {
-          if (!done) lock.wait(3000L)
-        }
+        latch.await(3000L, TimeUnit.MILLISECONDS)
       }
     }
   }

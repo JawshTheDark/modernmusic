@@ -1,8 +1,10 @@
 package com.modernmusic.android.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +39,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.Lyrics
@@ -63,6 +67,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -71,14 +76,24 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import com.modernmusic.android.model.Lyrics
 import com.modernmusic.android.model.OutputMode
 import com.modernmusic.android.model.RemoteConnectionStatus
@@ -188,13 +203,23 @@ fun NowPlayingSheet(
   val conn by coordinator.remote.connectionStatus.collectAsState()
   val desktop by coordinator.remote.connectedDesktop.collectAsState()
   val likedIds by coordinator.likedIds.collectAsState()
+  val hostRole by coordinator.hostRole.collectAsState()
+  val vizFrame by coordinator.vizFrames.collectAsState()
+  val isGuest = conn == RemoteConnectionStatus.CONNECTED && hostRole == "guest"
 
   val item = snap.queue.getOrNull(snap.index)
   val track = item?.track
   val isPlaying = snap.status == "playing" || snap.status == "loading" || snap.status == "buffering"
   val isLiked = track != null && likedIds.contains(track.videoId)
 
-  var selectedTab by remember { mutableIntStateOf(0) } // 0 = Player, 1 = Queue, 2 = Lyrics
+  var selectedTab by remember { mutableIntStateOf(0) } // 0 = Player, 1 = Queue, 2 = Lyrics, 3 = Visualizer
+  var vizMode by remember { mutableIntStateOf(0) } // 0 = Bars, 1 = Wave, 2 = Ring
+
+  DisposableEffect(selectedTab, outputMode, conn) {
+    val active = selectedTab == 3 && outputMode == OutputMode.DESKTOP && conn == RemoteConnectionStatus.CONNECTED
+    coordinator.setVisualizerActive(active)
+    onDispose { coordinator.setVisualizerActive(false) }
+  }
   var speedMenu by remember { mutableStateOf(false) }
   var sleepMenu by remember { mutableStateOf(false) }
   val swallowClick = remember { MutableInteractionSource() }
@@ -296,9 +321,9 @@ fun NowPlayingSheet(
           }
         }
 
-        // Mode tabs: Player / Queue / Lyrics
+        // Mode tabs: Player / Queue / Lyrics / Visualizer
         Row(
-          modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+          modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
         ) {
           FilterChip(
@@ -317,6 +342,12 @@ fun NowPlayingSheet(
             onClick = { selectedTab = 2 },
             leadingIcon = { Icon(Icons.Rounded.Lyrics, null, modifier = Modifier.size(16.dp)) },
             label = { Text("Lyrics") }
+          )
+          FilterChip(
+            selected = selectedTab == 3,
+            onClick = { selectedTab = 3 },
+            leadingIcon = { Icon(Icons.Rounded.GraphicEq, null, modifier = Modifier.size(16.dp)) },
+            label = { Text("Visualizer") }
           )
         }
 
@@ -420,17 +451,17 @@ fun NowPlayingSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
               ) {
-                IconButton(onClick = { coordinator.toggleShuffle() }) {
+                IconButton(onClick = { coordinator.toggleShuffle() }, enabled = !isGuest) {
                   Icon(Icons.Rounded.Shuffle, contentDescription = "Shuffle", tint = if (snap.shuffle) AccentPink else TextMuted)
                 }
-                IconButton(onClick = { coordinator.prev() }, enabled = track != null, modifier = Modifier.size(48.dp)) {
+                IconButton(onClick = { coordinator.prev() }, enabled = track != null && !isGuest, modifier = Modifier.size(48.dp)) {
                   Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous", tint = TextPrimary, modifier = Modifier.size(34.dp))
                 }
                 Surface(
                   onClick = { coordinator.toggle() },
-                  enabled = track != null,
+                  enabled = track != null && !isGuest,
                   shape = CircleShape,
-                  color = AccentPink,
+                  color = if (isGuest) RaisedDark else AccentPink,
                   modifier = Modifier.size(66.dp)
                 ) {
                   Box(contentAlignment = Alignment.Center) {
@@ -446,16 +477,24 @@ fun NowPlayingSheet(
                     }
                   }
                 }
-                IconButton(onClick = { coordinator.next() }, enabled = track != null, modifier = Modifier.size(48.dp)) {
+                IconButton(onClick = { coordinator.next() }, enabled = track != null && !isGuest, modifier = Modifier.size(48.dp)) {
                   Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = TextPrimary, modifier = Modifier.size(34.dp))
                 }
-                IconButton(onClick = { coordinator.cycleRepeat() }) {
+                IconButton(onClick = { coordinator.cycleRepeat() }, enabled = !isGuest) {
                   Icon(
                     imageVector = if (snap.repeat == "one") Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                     contentDescription = "Repeat",
                     tint = if (snap.repeat != "off") AccentPink else TextMuted
                   )
                 }
+              }
+
+              if (isGuest) {
+                Text(
+                  "Guest mode: use Search or Library to add songs to the queue",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = AccentOrange
+                )
               }
 
               // Volume & Autoplay row (great for controlling Desktop speaker volume from bed/couch!)
@@ -505,12 +544,12 @@ fun NowPlayingSheet(
                 val upNext = (snap.queue.size - snap.index - 1).coerceAtLeast(0)
                 Text("$upNext up next", style = MaterialTheme.typography.titleSmall, color = TextMuted)
                 Row {
-                  if (upNext > 0) {
+                  if (!isGuest && upNext > 0) {
                     TextButton(onClick = { coordinator.clearUpcoming() }) {
                       Text("Clear upcoming", color = TextMuted)
                     }
                   }
-                  if (snap.queue.isNotEmpty()) {
+                  if (!isGuest && snap.queue.isNotEmpty()) {
                     IconButton(onClick = { coordinator.clearQueue() }) {
                       Icon(Icons.Rounded.DeleteSweep, contentDescription = "Clear queue", tint = TextMuted)
                     }
@@ -539,7 +578,7 @@ fun NowPlayingSheet(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (current) AccentSoft else Color.Transparent)
-                        .clickable { coordinator.jumpTo(qItem.uid) }
+                        .clickable(enabled = !isGuest) { coordinator.jumpTo(qItem.uid) }
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                       verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -561,7 +600,7 @@ fun NowPlayingSheet(
                           overflow = TextOverflow.Ellipsis
                         )
                       }
-                      if (i > 0) {
+                      if (!isGuest && i > 0) {
                         IconButton(
                           onClick = {
                             val beforeUid = snap.queue.getOrNull(i - 1)?.uid
@@ -572,7 +611,7 @@ fun NowPlayingSheet(
                           Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", tint = TextFaint, modifier = Modifier.size(16.dp))
                         }
                       }
-                      if (i < snap.queue.lastIndex) {
+                      if (!isGuest && i < snap.queue.lastIndex) {
                         IconButton(
                           onClick = {
                             val beforeUid = snap.queue.getOrNull(i + 2)?.uid
@@ -583,11 +622,13 @@ fun NowPlayingSheet(
                           Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", tint = TextFaint, modifier = Modifier.size(16.dp))
                         }
                       }
-                      IconButton(
-                        onClick = { coordinator.removeFromQueue(listOf(qItem.uid)) },
-                        modifier = Modifier.size(32.dp)
-                      ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = TextMuted, modifier = Modifier.size(16.dp))
+                      if (!isGuest) {
+                        IconButton(
+                          onClick = { coordinator.removeFromQueue(listOf(qItem.uid)) },
+                          modifier = Modifier.size(32.dp)
+                        ) {
+                          Icon(Icons.Rounded.Close, contentDescription = "Remove", tint = TextMuted, modifier = Modifier.size(16.dp))
+                        }
                       }
                     }
                   }
@@ -657,6 +698,150 @@ fun NowPlayingSheet(
                 }
                 lyrics?.instrumental == true -> EmptyBox("This track is instrumental")
                 else -> EmptyBox("No lyrics found for this song")
+              }
+            }
+          }
+
+          3 -> {
+            // Audio Visualizer tab
+            Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+              Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+              ) {
+                listOf("Bars", "Wave", "Ring").forEachIndexed { idx, label ->
+                  FilterChip(
+                    selected = vizMode == idx,
+                    onClick = { vizMode = idx },
+                    label = { Text(label) }
+                  )
+                }
+              }
+
+              var phase by remember { mutableFloatStateOf(0f) }
+              LaunchedEffect(isPlaying, selectedTab) {
+                if (selectedTab != 3) return@LaunchedEffect
+                while (true) {
+                  withFrameNanos {
+                    phase += if (isPlaying) 0.045f else 0.01f
+                  }
+                }
+              }
+
+              Surface(
+                color = SurfaceDark.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth()
+              ) {
+                Box(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+                  val liveBins = if (outputMode == OutputMode.DESKTOP) vizFrame?.bins.orEmpty() else emptyList()
+                  val liveWave = if (outputMode == OutputMode.DESKTOP) vizFrame?.wave.orEmpty() else emptyList()
+                  val usingLive = liveBins.isNotEmpty() || liveWave.isNotEmpty()
+
+                  Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 0f || h <= 0f) return@Canvas
+
+                    val count = 48
+                    val values = FloatArray(count) { i ->
+                      if (liveBins.isNotEmpty()) {
+                        val src = (i * liveBins.size) / count
+                        liveBins[src.coerceIn(0, liveBins.lastIndex)].toFloat().coerceIn(0.03f, 1f)
+                      } else if (isPlaying) {
+                        val f = i.toFloat() / count
+                        val b = 0.35f +
+                          0.28f * sin(phase * 1.8f + f * 9f) +
+                          0.18f * cos(phase * 3.1f - f * 15f) +
+                          0.12f * sin(phase * 4.7f + f * 23f)
+                        b.coerceIn(0.06f, 0.95f)
+                      } else {
+                        (0.06f + 0.03f * sin(phase + i * 0.4f)).coerceIn(0.04f, 0.14f)
+                      }
+                    }
+
+                    when (vizMode) {
+                      0 -> {
+                        val gap = w / count
+                        val barW = (gap * 0.62f).coerceAtLeast(3f)
+                        for (i in 0 until count) {
+                          val mag = values[i]
+                          val barH = (h * 0.85f * mag).coerceAtLeast(8f)
+                          val x = i * gap + (gap - barW) / 2f
+                          val y = h - barH - h * 0.06f
+                          val c = if (i % 3 == 0) AccentPink else if (i % 3 == 1) Color(0xFFFF7A59) else AccentOrange
+                          drawRoundRect(
+                            color = c.copy(alpha = 0.88f),
+                            topLeft = Offset(x, y),
+                            size = Size(barW, barH),
+                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                          )
+                        }
+                      }
+                      1 -> {
+                        val path = Path()
+                        val pts = if (liveWave.isNotEmpty()) liveWave.size.coerceAtMost(128) else 96
+                        for (i in 0 until pts) {
+                          val x = (i.toFloat() / (pts - 1)) * w
+                          val amp = if (liveWave.isNotEmpty()) {
+                            val src = (i * liveWave.size) / pts
+                            liveWave[src.coerceIn(0, liveWave.lastIndex)].toFloat() * (h * 0.36f)
+                          } else {
+                            val t = i.toFloat() / pts
+                            val scale = if (isPlaying) h * 0.28f else h * 0.04f
+                            sin(phase * 2.4f + t * 14f) * cos(phase * 1.1f - t * 6f) * scale
+                          }
+                          val y = (h / 2f + amp).coerceIn(12f, h - 12f)
+                          if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        }
+                        drawPath(
+                          path = path,
+                          brush = Brush.horizontalGradient(listOf(AccentPink, AccentOrange, Color(0xFF7C9CFF))),
+                          style = Stroke(width = 6f, cap = StrokeCap.Round)
+                        )
+                      }
+                      else -> {
+                        val cx = w / 2f
+                        val cy = h / 2f
+                        val baseR = minOf(w, h) * 0.26f
+                        for (i in 0 until count) {
+                          val angle = (i.toFloat() / count) * (2f * PI.toFloat()) - (PI.toFloat() / 2f)
+                          val len = baseR * (0.25f + values[i] * 0.85f)
+                          val sx = cx + cos(angle) * baseR
+                          val sy = cy + sin(angle) * baseR
+                          val ex = cx + cos(angle) * (baseR + len)
+                          val ey = cy + sin(angle) * (baseR + len)
+                          val c = if (i % 2 == 0) AccentPink else AccentOrange
+                          drawLine(color = c.copy(alpha = 0.9f), start = Offset(sx, sy), end = Offset(ex, ey), strokeWidth = 5f, cap = StrokeCap.Round)
+                        }
+                        drawCircle(color = AccentSoft, radius = baseR * 0.9f, center = Offset(cx, cy))
+                      }
+                    }
+                  }
+
+                  Row(
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    Text(
+                      text = track?.title ?: "No track",
+                      style = MaterialTheme.typography.labelMedium,
+                      color = TextPrimary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    Surface(color = RaisedDark, shape = RoundedCornerShape(999.dp)) {
+                      Text(
+                        text = if (usingLive) "Live desktop audio" else if (outputMode == OutputMode.DESKTOP) "Waiting for desktop FFT…" else "Ambient local visualizer",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (usingLive) AccentPink else TextMuted,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                      )
+                    }
+                  }
+                }
               }
             }
           }

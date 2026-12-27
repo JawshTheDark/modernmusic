@@ -296,7 +296,14 @@ data class PairedDesktop(
   val hosts: List<String>,
   val port: Int,
   val token: String,
-  val lastConnectedAt: Long = 0L
+  val lastConnectedAt: Long = 0L,
+  val macs: List<String> = emptyList(),
+  val role: String = "owner"
+)
+
+data class VizFrame(
+  val bins: List<Double> = emptyList(),
+  val wave: List<Double> = emptyList()
 )
 
 data class DiscoveredDesktop(

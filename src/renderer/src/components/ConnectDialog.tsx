@@ -4,7 +4,7 @@
 //   - Share QR code / 6-digit PIN so other phones, tablets, or computers can connect here.
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { Check, Copy, KeyRound, Laptop, Link2, Monitor, RefreshCw, Smartphone, Trash2, Unplug, Wifi } from 'lucide-react'
+import { Check, Copy, KeyRound, Laptop, Link2, Monitor, Power, RefreshCw, Smartphone, Trash2, Unplug, Users, Wifi } from 'lucide-react'
 import QRCode from 'qrcode'
 import type { RemoteInfo } from '../../../shared/types'
 import { errText } from '../lib/api'
@@ -19,7 +19,8 @@ import {
   pairPeerUri,
   refreshPeerDiscovery,
   switchOutputTarget,
-  useRemote
+  useRemote,
+  wakePeerDesktop
 } from '../state/remote'
 import { closeModal, openModal, toast } from '../state/ui'
 import { Modal } from './Dialogs'
@@ -154,19 +155,25 @@ function ConnectDialog(): ReactNode {
 
           {onlineDevices.map((d) => {
             const isTarget = activeTarget === d.id
+            const isGuest = d.role === 'guest'
             const track = d.playback && d.playback.index >= 0 ? d.playback.queue[d.playback.index]?.track : undefined
-            const Icon = d.platform === 'desktop' ? Monitor : Smartphone
+            const Icon = isGuest ? Users : d.platform === 'desktop' ? Monitor : Smartphone
             return (
               <button
                 key={d.id}
                 className={cx('remote-target', isTarget && 'active')}
-                onClick={() => void switchOutputTarget(d.id, true)}
+                disabled={isGuest}
+                onClick={() => { if (!isGuest) void switchOutputTarget(d.id, true) }}
               >
                 <Icon size={18} />
                 <div className="remote-target-text">
-                  <div className="remote-target-name">{d.name}</div>
+                  <div className="remote-target-name">
+                    {d.name} {isGuest && <span className="remote-pill ghost">Guest</span>}
+                  </div>
                   <div className="remote-target-sub">
-                    {isTarget
+                    {isGuest
+                      ? 'Queue-only guest controller · Can add tracks to Play Next / Queue'
+                      : isTarget
                       ? !d.connected
                         ? 'Reconnecting over Wi-Fi…'
                         : track
@@ -175,7 +182,13 @@ function ConnectDialog(): ReactNode {
                       : `Connected · Click to play on this ${d.platform === 'desktop' ? 'computer' : 'device'}`}
                   </div>
                 </div>
-                {isTarget ? <span className="remote-pill">{d.connected ? 'Active' : 'Reconnecting'}</span> : <span className="remote-pill ghost">Online</span>}
+                {isGuest ? (
+                  <span className="remote-pill ghost">Queue only</span>
+                ) : isTarget ? (
+                  <span className="remote-pill">{d.connected ? 'Active' : 'Reconnecting'}</span>
+                ) : (
+                  <span className="remote-pill ghost">Online</span>
+                )}
               </button>
             )
           })}
@@ -302,22 +315,27 @@ function ConnectDialog(): ReactNode {
           <div className="remote-devices">
             {peer.saved.map((h) => {
               const isThisHost = peer.connectedServerId === h.serverId && peer.status === 'connected'
+              const isGuestRole = (isThisHost ? peer.hostRole : h.role) === 'guest'
               return (
                 <div key={h.serverId} className="remote-device-row">
                   <Monitor size={16} />
                   <div className="remote-device-info">
-                    <div>{h.serverName}</div>
+                    <div>
+                      {h.serverName} {isGuestRole && <span className="remote-pill ghost">Guest</span>}
+                    </div>
                     <div className="muted">
                       {isThisHost
-                        ? peer.controlMode === 'remote'
-                          ? `Connected · Remote control active`
-                          : `Connected · Local playback`
+                        ? isGuestRole
+                          ? 'Connected · Guest mode (Play Next / Queue only)'
+                          : peer.controlMode === 'remote'
+                            ? `Connected · Remote control active`
+                            : `Connected · Local playback`
                         : `${h.hosts[0] ?? 'LAN'}:${h.port}`}
                     </div>
                   </div>
                   {isThisHost ? (
                     <>
-                      {!signedIn && (
+                      {!signedIn && !isGuestRole && (
                         <button
                           className="btn small"
                           disabled={busy}
@@ -327,21 +345,35 @@ function ConnectDialog(): ReactNode {
                           <KeyRound size={13} /> Import YouTube session
                         </button>
                       )}
-                      <button
-                        className="btn small"
-                        disabled={busy}
-                        onClick={() => void switchOutputTarget(peer.controlMode === 'remote' ? 'desktop' : 'peer', true)}
-                      >
-                        {peer.controlMode === 'remote' ? 'Take over here' : 'Relinquish'}
-                      </button>
+                      {!isGuestRole && (
+                        <button
+                          className="btn small"
+                          disabled={busy}
+                          onClick={() => void switchOutputTarget(peer.controlMode === 'remote' ? 'desktop' : 'peer', true)}
+                        >
+                          {peer.controlMode === 'remote' ? 'Take over here' : 'Relinquish'}
+                        </button>
+                      )}
                       <button className="btn small" disabled={busy} onClick={() => void disconnectPeerDesktop()}>
                         <Unplug size={13} />
                       </button>
                     </>
                   ) : (
-                    <button className="btn small primary" disabled={busy} onClick={() => void runPeer(connectPeerDesktop(h.serverId))}>
-                      Connect
-                    </button>
+                    <>
+                      {(h.macs?.length ?? 0) > 0 && (
+                        <button
+                          className="btn small"
+                          disabled={busy}
+                          title="Send Wake-on-LAN magic packet to turn this PC on"
+                          onClick={() => void runPeer(wakePeerDesktop(h.serverId))}
+                        >
+                          <Power size={13} /> Wake PC
+                        </button>
+                      )}
+                      <button className="btn small primary" disabled={busy} onClick={() => void runPeer(connectPeerDesktop(h.serverId))}>
+                        Connect
+                      </button>
+                    </>
                   )}
                   <button
                     className="btn small danger"
@@ -421,6 +453,59 @@ function ConnectDialog(): ReactNode {
 
       <div className="setting">
         <div className="setting-text">
+          <div className="setting-title">Party / Guest QR mode (queue-only)</div>
+          <div className="setting-note">
+            Let friends add songs with Play Next / Add to Queue using a separate Guest PIN & QR, without pause, skip, volume, target takeover, or account access.
+          </div>
+        </div>
+        <div className="setting-control">
+          <Switch
+            label="Party / Guest QR mode"
+            on={info?.guestEnabled ?? false}
+            set={(on) => void runServer(window.api.remote.setGuestEnabled(on))}
+          />
+        </div>
+      </div>
+
+      {info?.enabled && info.guestEnabled && info.guestQrPayload && info.guestCode && (
+        <div className="remote-pair-box">
+          <QrPreview value={info.guestQrPayload} />
+          <div className="remote-pair-info">
+            <div className="remote-pair-label">Guest / Party queue-only PIN</div>
+            <div className="remote-pair-pin-row">
+              <span className="remote-pin">{info.guestCode}</span>
+              <button
+                className="btn small"
+                onClick={() => {
+                  void navigator.clipboard.writeText(info.guestCode ?? '')
+                  toast('Guest PIN copied')
+                }}
+              >
+                <Copy size={14} /> Copy
+              </button>
+              <button className="btn small" disabled={busy} onClick={() => void runServer(window.api.remote.newGuestCode())}>
+                <RefreshCw size={14} /> New PIN
+              </button>
+              <button
+                className="btn small"
+                title="Copy full guest pairing link"
+                onClick={() => {
+                  void navigator.clipboard.writeText(info.guestQrPayload ?? '')
+                  toast('Guest pairing link copied')
+                }}
+              >
+                <Link2 size={14} /> Copy link
+              </button>
+            </div>
+            <p className="setting-note">
+              Guests can search your library and queue songs onto this PC, while full transport and settings stay locked.
+            </p>
+          </div>
+        </div>
+      )}
+
+      <div className="setting">
+        <div className="setting-text">
           <div className="setting-title">Share YouTube sign-in with paired devices</div>
           <div className="setting-note">Lets paired phones, tablets, or another computer import your YouTube Music session without prompting each time.</div>
         </div>
@@ -444,7 +529,7 @@ function ConnectDialog(): ReactNode {
                   <Icon size={16} />
                   <div className="remote-device-info">
                     <div>
-                      {d.name} <span className="muted">({d.platform === 'desktop' ? 'Desktop' : d.platform === 'android' ? 'Android' : 'Device'})</span>
+                      {d.name} <span className="muted">({d.platform === 'desktop' ? 'Desktop' : d.platform === 'android' ? 'Android' : 'Device'}{d.role === 'guest' ? ' · Guest' : ''})</span>
                     </div>
                     <div className="muted">
                       {d.connected ? 'Online now' : `Last seen ${new Date(d.lastSeen).toLocaleString()}`}

@@ -3,7 +3,7 @@
 
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'crypto'
 import { hostname } from 'os'
-import { MdnsBrowser } from './mdns'
+import { MdnsBrowser, sendWakeOnLan } from './mdns'
 import { WsConnection } from './ws'
 import type {
   DiscoveredHost,
@@ -16,9 +16,11 @@ import type {
   RemoteClientState,
   RemoteCommand,
   RemoteLibrarySnapshot,
+  RemoteMetaAction,
   RemoteMetaSnapshot,
   RemotePeerStatus,
   RemotePlaybackSnapshot,
+  RemoteRole,
   SearchFilter,
   SharedLinkInfo
 } from '../shared/types'
@@ -35,6 +37,8 @@ export interface ParsedPairUri {
   code: string
   serverId?: string
   serverName?: string
+  role?: RemoteRole
+  macs?: string[]
 }
 
 export interface RemotePeerClientDeps {
@@ -47,6 +51,7 @@ export interface RemotePeerClientDeps {
   onState: (state: RemoteClientState) => void
   onCommand: (deviceId: string, deviceName: string, command: RemoteCommand) => void
   onTarget: (activeTarget: 'desktop' | string, handoff: RemotePlaybackSnapshot | null) => void
+  onError?: (error: string) => void
   onVizSub?: (wanted: boolean) => void
   onVizFrame?: (bins: number[] | null, wave?: number[] | null) => void
 }
@@ -80,12 +85,20 @@ export function parseRemotePairUri(raw: string): ParsedPairUri | null {
   const port = Number(u.searchParams.get('port') ?? 8810)
   const code = (u.searchParams.get('code') ?? '').trim()
   if (hosts.length === 0 || !Number.isInteger(port) || port < 1 || port > 65535 || !/^\d{6}$/.test(code)) return null
+  const roleParam = u.searchParams.get('role')?.trim()
+  const macsRaw = u.searchParams.get('macs') ?? u.searchParams.get('mac') ?? ''
+  const macs = macsRaw
+    .split(',')
+    .map((m) => m.trim().toLowerCase())
+    .filter(Boolean)
   return {
     hosts,
     port,
     code,
     serverId: u.searchParams.get('id')?.trim() || undefined,
-    serverName: u.searchParams.get('name')?.trim() || undefined
+    serverName: u.searchParams.get('name')?.trim() || undefined,
+    role: roleParam === 'guest' ? 'guest' : undefined,
+    macs: macs.length > 0 ? macs : undefined
   }
 }
 
@@ -106,6 +119,7 @@ export class RemotePeerClient {
   private hostLibrary: RemoteLibrarySnapshot | null = null
   private hostMeta: RemoteMetaSnapshot | null = null
   private hostActiveTarget: 'desktop' | string = 'desktop'
+  private hostRole: RemoteRole = 'owner'
   private error: string | null = null
   private intentionalClose = false
   private reconnectTimer: NodeJS.Timeout | null = null
@@ -193,6 +207,7 @@ export class RemotePeerClient {
       hostLibrary: this.hostLibrary,
       hostMeta: this.hostMeta,
       hostActiveTarget: this.hostActiveTarget,
+      hostRole: this.activeHost ? this.hostRole : undefined,
       error: this.error
     }
   }
@@ -222,7 +237,7 @@ export class RemotePeerClient {
     return this.pair(parsed)
   }
 
-  async pair(input: { hosts: string[]; port: number; code: string; serverId?: string; serverName?: string }): Promise<RemoteClientState> {
+  async pair(input: { hosts: string[]; port: number; code: string; serverId?: string; serverName?: string; role?: RemoteRole; macs?: string[] }): Promise<RemoteClientState> {
     const cleanCode = input.code.trim()
     if (!/^\d{6}$/.test(cleanCode)) throw new Error('Enter the 6-digit PIN shown on the other computer')
     const ownId = this.deps.getOwnServerId()
@@ -243,7 +258,9 @@ export class RemotePeerClient {
 
       const proveRes = await this.postJson(`${base}/api/pair/prove`, { nonce: ping.nonce, cnonce })
       const expectedSmac = hmac(cleanCode, `${ping.nonce}.${cnonce}`)
-      if (typeof proveRes.smac !== 'string' || !safeEqual(expectedSmac, proveRes.smac)) {
+      const matchesOwner = typeof proveRes.smac === 'string' && safeEqual(expectedSmac, proveRes.smac)
+      const matchesGuest = typeof proveRes.gsmac === 'string' && safeEqual(expectedSmac, proveRes.gsmac)
+      if (!matchesOwner && !matchesGuest) {
         throw new Error('Pairing PIN does not match that computer')
       }
 
@@ -260,17 +277,26 @@ export class RemotePeerClient {
         throw new Error('Desktop did not issue a pairing token')
       }
 
+      const serverMacs = Array.isArray(confirmRes.macs)
+        ? confirmRes.macs.filter((m): m is string => typeof m === 'string')
+        : ping.macs
+      const macs = [...new Set([...(serverMacs ?? []), ...(input.macs ?? [])].filter(Boolean))]
+      const role: RemoteRole = confirmRes.role === 'guest' || input.role === 'guest' || (matchesGuest && !matchesOwner) ? 'guest' : 'owner'
+
       const paired: PairedHost = {
         serverId: typeof confirmRes.serverId === 'string' ? confirmRes.serverId : ping.serverId,
         serverName: typeof confirmRes.serverName === 'string' ? confirmRes.serverName : ping.serverName || input.serverName || 'Remote Desktop',
         hosts: [...new Set([ping.ip, ...hosts])],
         port: ping.port,
         token: confirmRes.token,
-        lastConnectedAt: Date.now()
+        lastConnectedAt: Date.now(),
+        ...(macs.length > 0 ? { macs } : {}),
+        role
       }
       this.persisted.pairedHosts = [paired, ...this.persisted.pairedHosts.filter((h) => h.serverId !== paired.serverId)]
       await this.save()
 
+      this.hostRole = role
       this.controlMode = 'remote'
       this.explicitLocalStay = false
       await this.connectHost(paired, ping.ip)
@@ -309,17 +335,20 @@ export class RemotePeerClient {
       const candidates = [...new Set([preferredIp, mDnsMatch?.host, ...host.hosts].filter((x): x is string => !!x))]
       const ping = await this.probeFirst(candidates, mDnsMatch?.port ?? host.port, host.serverId)
 
+      const mergedMacs = [...new Set([...(ping.macs ?? []), ...(host.macs ?? [])])]
       const updated: PairedHost = {
         ...host,
         serverName: ping.serverName || host.serverName,
         hosts: [...new Set([ping.ip, ...host.hosts])],
         port: ping.port,
-        lastConnectedAt: Date.now()
+        lastConnectedAt: Date.now(),
+        ...(mergedMacs.length > 0 ? { macs: mergedMacs } : {})
       }
       this.persisted.pairedHosts = [updated, ...this.persisted.pairedHosts.filter((h) => h.serverId !== updated.serverId)]
       await this.save()
 
       this.activeHost = updated
+      this.hostRole = updated.role ?? 'owner'
       this.activeIp = ping.ip
 
       const conn = await WsConnection.connect(
@@ -391,7 +420,18 @@ export class RemotePeerClient {
     return this.state()
   }
 
+  async wakeHost(serverId: string): Promise<number> {
+    const saved = this.persisted.pairedHosts.find((h) => h.serverId === serverId)
+    if (!saved) throw new Error('Saved computer not found')
+    const macs = saved.macs ?? []
+    if (macs.length === 0) throw new Error('No MAC address saved for this computer yet (connect once while awake)')
+    return sendWakeOnLan(macs)
+  }
+
   setControlMode(mode: 'local' | 'remote', transfer = true, handoffSnapshot?: RemotePlaybackSnapshot): RemoteClientState {
+    if (this.hostRole === 'guest' && transfer && mode === 'local') {
+      throw new Error('Guest mode cannot pull playback onto this device')
+    }
     if (mode === 'remote' && !this.isConnected()) throw new Error('Not connected to a host computer')
     this.controlMode = mode
     if (mode === 'remote') {
@@ -446,9 +486,17 @@ export class RemotePeerClient {
     throw new Error('Not connected to a host computer')
   }
 
+  sendMetaAction(action: RemoteMetaAction): void {
+    if (this.hostRole === 'guest') return
+    if (this.ws && this.status === 'connected') {
+      this.ws.sendJson({ type: 'meta_action', action })
+    }
+  }
+
   pushLocalPlayback(snapshot: RemotePlaybackSnapshot): void {
     this.localAudioActive =
       snapshot.status === 'playing' || snapshot.status === 'loading' || snapshot.status === 'buffering'
+    if (this.hostRole === 'guest') return
     if (!this.ws || this.status !== 'connected' || this.controlMode !== 'local') return
     this.ws.sendJson({ type: 'phone_state', state: snapshot })
   }
@@ -461,8 +509,31 @@ export class RemotePeerClient {
       return
     }
     const type = msg.type
+    if (type === 'command_rejected' && typeof msg.error === 'string') {
+      this.error = msg.error
+      this.deps.onError?.(msg.error)
+      this.emitState()
+      return
+    }
     if (type === 'hello') {
       const prevTarget = this.hostActiveTarget
+      if (msg.role === 'guest' || msg.role === 'owner') {
+        this.hostRole = msg.role
+        if (this.activeHost && this.activeHost.role !== msg.role) {
+          this.activeHost = { ...this.activeHost, role: msg.role }
+          this.persisted.pairedHosts = this.persisted.pairedHosts.map((h) =>
+            h.serverId === this.activeHost?.serverId ? this.activeHost : h
+          )
+          void this.save()
+        }
+      }
+      if (Array.isArray(msg.macs) && this.activeHost) {
+        const macs = msg.macs.filter((m): m is string => typeof m === 'string')
+        if (macs.length > 0) {
+          const merged = [...new Set([...macs, ...(this.activeHost.macs ?? [])])]
+          this.activeHost = { ...this.activeHost, macs: merged }
+        }
+      }
       if (typeof msg.serverName === 'string' && this.activeHost) {
         this.activeHost = { ...this.activeHost, serverName: msg.serverName }
       }
@@ -475,13 +546,14 @@ export class RemotePeerClient {
         !!this.hostPlayback &&
         (this.hostPlayback.status === 'playing' || this.hostPlayback.status === 'loading' || this.hostPlayback.status === 'buffering')
       const hasRemoteQueue = !!this.hostPlayback && this.hostPlayback.queue.length > 0
-      if (target === this.persisted.deviceId) {
+      if (target === this.persisted.deviceId && this.hostRole !== 'guest') {
         this.controlMode = 'local'
       } else if (
-        this.controlMode === 'local' &&
-        !this.localAudioActive &&
-        !this.explicitLocalStay &&
-        (prevTarget === this.persisted.deviceId || target !== 'desktop' || desktopPlaying || hasRemoteQueue)
+        this.hostRole === 'guest' ||
+        (this.controlMode === 'local' &&
+          !this.localAudioActive &&
+          !this.explicitLocalStay &&
+          (prevTarget === this.persisted.deviceId || target !== 'desktop' || desktopPlaying || hasRemoteQueue))
       ) {
         this.controlMode = 'remote'
       }
@@ -664,20 +736,31 @@ export class RemotePeerClient {
     hosts: string[],
     port: number,
     expectedServerId?: string
-  ): Promise<{ ip: string; port: number; nonce: string; serverId: string; serverName: string }> {
+  ): Promise<{ ip: string; port: number; nonce: string; serverId: string; serverName: string; macs?: string[] }> {
     let lastErr: Error | null = null
     for (const ip of hosts) {
       try {
         const res = await fetch(`http://${ip}:${port}/api/ping`, { signal: AbortSignal.timeout(3500) })
-        const body = (await res.json()) as { app?: string; nonce?: string; serverId?: string; serverName?: string; port?: number }
+        const body = (await res.json()) as {
+          app?: string
+          nonce?: string
+          serverId?: string
+          serverName?: string
+          port?: number
+          macs?: unknown
+        }
         if (res.ok && body.app === 'modern-music' && typeof body.nonce === 'string' && typeof body.serverId === 'string') {
           if (expectedServerId && body.serverId !== expectedServerId) continue
+          const macs = Array.isArray(body.macs)
+            ? body.macs.filter((m): m is string => typeof m === 'string')
+            : undefined
           return {
             ip,
             port: typeof body.port === 'number' && body.port > 0 ? body.port : port,
             nonce: body.nonce,
             serverId: body.serverId,
-            serverName: typeof body.serverName === 'string' ? body.serverName : 'Modern Music Desktop'
+            serverName: typeof body.serverName === 'string' ? body.serverName : 'Modern Music Desktop',
+            macs
           }
         }
       } catch (err) {

@@ -8,6 +8,7 @@ import com.modernmusic.android.data.AppPreferences
 import com.modernmusic.android.model.Account
 import com.modernmusic.android.model.Card
 import com.modernmusic.android.model.OutputMode
+import com.modernmusic.android.model.PairedDesktop
 import com.modernmusic.android.model.PlaylistDetail
 import com.modernmusic.android.model.PlaylistSummary
 import com.modernmusic.android.model.RemoteCommand
@@ -17,6 +18,8 @@ import com.modernmusic.android.model.RemoteMetaSnapshot
 import com.modernmusic.android.model.RemotePlaybackSnapshot
 import com.modernmusic.android.model.RemoteQueueItem
 import com.modernmusic.android.model.Track
+import com.modernmusic.android.model.TrackStat
+import com.modernmusic.android.model.VizFrame
 import com.modernmusic.android.remote.DesktopRemoteClient
 import com.modernmusic.android.remote.MdnsDiscovery
 import kotlinx.coroutines.CoroutineScope
@@ -100,6 +103,20 @@ class PlayerCoordinator(
 
   private val _remoteVolumeHud = MutableSharedFlow<Pair<Int, Boolean>>(extraBufferCapacity = 16)
   val remoteVolumeHud: SharedFlow<Pair<Int, Boolean>> = _remoteVolumeHud.asSharedFlow()
+
+  private val _localStats = MutableStateFlow(prefs.localStats)
+  private val _stats = MutableStateFlow(prefs.localStats)
+  val stats: StateFlow<Map<String, TrackStat>> = _stats.asStateFlow()
+
+  private val _localKnown = MutableStateFlow(prefs.knownTracks)
+  private val _knownTracks = MutableStateFlow(prefs.knownTracks)
+  val knownTracks: StateFlow<Map<String, Track>> = _knownTracks.asStateFlow()
+
+  private val _bluetoothPrompt = MutableStateFlow<String?>(null)
+  val bluetoothPrompt: StateFlow<String?> = _bluetoothPrompt.asStateFlow()
+
+  val vizFrames: StateFlow<VizFrame?> get() = remote.vizFrames
+  val hostRole: StateFlow<String> get() = remote.hostRole
 
   private var originalOrder = listOf<RemoteQueueItem>()
   private var countedUid: String? = null
@@ -214,6 +231,62 @@ class PlayerCoordinator(
     scope.launch {
       remote.desktopMeta.collect { m ->
         if (m != null) _meta.value = m
+      }
+    }
+
+    scope.launch {
+      combine(_localStats, remote.desktopMeta) { local, meta ->
+        val merged = local.toMutableMap()
+        meta?.stats?.forEach { (id, st) ->
+          val prev = merged[id]
+          merged[id] = if (prev == null) st else TrackStat(
+            plays = maxOf(prev.plays, st.plays),
+            last = maxOf(prev.last, st.last)
+          )
+        }
+        merged.toMap()
+      }.collect { _stats.value = it }
+    }
+
+    scope.launch {
+      combine(_localKnown, remote.desktopMeta) { local, meta ->
+        if (meta == null) local else local + meta.known
+      }.collect { _knownTracks.value = it }
+    }
+
+    scope.launch {
+      remote.serverNotices.collect { msg -> toast(msg) }
+    }
+
+    // Idle background auto-genre enrichment for extracted / playlist songs.
+    scope.launch {
+      delay(12_000L)
+      val attempted = HashSet<String>()
+      var sessionCount = 0
+      while (sessionCount < 100) {
+        delay(2_500L)
+        if (genreJob?.isActive == true || remote.hostRole.value == "guest") continue
+        val signedIn = _account.value?.signedIn == true || remote.isConnected()
+        if (!signedIn) continue
+        val knownGenres = _genres.value
+        var pick: Track? = null
+        for (detail in _playlistDetails.value.values) {
+          pick = detail.tracks.firstOrNull {
+            it.unavailable != true && !knownGenres.containsKey(it.videoId) && !attempted.contains(it.videoId)
+          }
+          if (pick != null) break
+        }
+        if (pick == null) continue
+        attempted.add(pick.videoId)
+        sessionCount++
+        val found = GenreClient.lookup(pick.title, pick.artists.firstOrNull()?.name.orEmpty())
+        if (!found.isNullOrBlank()) {
+          val next = _localGenres.value.toMutableMap()
+          next[pick.videoId] = found
+          prefs.localGenres = next
+          _localGenres.value = next
+          if (remote.isConnected()) remote.sendMergeGenres(mapOf(pick.videoId to found))
+        }
       }
     }
 
@@ -390,6 +463,10 @@ class PlayerCoordinator(
       toast("Connect to a desktop first")
       return
     }
+    if (remote.hostRole.value == "guest") {
+      toast("Guest mode: only adding songs to the queue is allowed")
+      return
+    }
     val handoff = if (transferPlayback && _phonePlayback.value.queue.isNotEmpty()) _phonePlayback.value else null
     pausePhoneSilently()
     _outputMode.value = OutputMode.DESKTOP
@@ -398,6 +475,11 @@ class PlayerCoordinator(
   }
 
   fun switchToPhone(transferPlayback: Boolean = true) {
+    if (remote.isConnected() && remote.hostRole.value == "guest") {
+      toast("Guest mode cannot pull playback off the host")
+      return
+    }
+    _bluetoothPrompt.value = null
     engine.setRemoteSilenced(false)
     if (!remote.isConnected()) {
       _outputMode.value = OutputMode.PHONE
@@ -503,6 +585,44 @@ class PlayerCoordinator(
       if (fresh.isNotEmpty()) {
         originalOrder = originalOrder + fresh
         _phonePlayback.value = cur.copy(queue = cur.queue + fresh, updatedAt = System.currentTimeMillis())
+      }
+    }
+  }
+
+  fun startMix(seeds: List<Track>, append: Boolean = false) {
+    val pool = seeds.filter { it.unavailable != true }
+    if (pool.isEmpty()) {
+      toast("Nothing here to build a mix from")
+      return
+    }
+    if (isRemoteMode()) {
+      remote.sendDesktopCommand(RemoteCommand.StartMix(pool.take(16), append = append))
+      return
+    }
+    if (pool.size == 1 && !append) {
+      startRadio(pool[0])
+      return
+    }
+    val picks = pool.shuffled().take(4)
+    val anchor = picks.first()
+    if (!append) playTracksOnPhone(listOf(anchor), anchor, false)
+    else toast("Building mix…")
+    scope.launch {
+      val seen = _phonePlayback.value.queue.map { it.track.videoId }.toHashSet()
+      val extra = mutableListOf<RemoteQueueItem>()
+      for (seed in picks.drop(1)) {
+        if (seen.add(seed.videoId)) extra.add(RemoteQueueItem(UUID.randomUUID().toString(), seed, auto = true))
+      }
+      for (seed in picks.take(3)) {
+        val radio = runCatching { yt.radio(seed.videoId) }.getOrDefault(emptyList())
+        for (t in radio.take(12)) {
+          if (seen.add(t.videoId)) extra.add(RemoteQueueItem(UUID.randomUUID().toString(), t, auto = true))
+        }
+      }
+      val cur = _phonePlayback.value
+      if (extra.isNotEmpty() && (append || cur.queue.getOrNull(cur.index)?.track?.videoId == anchor.videoId)) {
+        originalOrder = originalOrder + extra
+        _phonePlayback.value = cur.copy(queue = cur.queue + extra.shuffled(), updatedAt = System.currentTimeMillis())
       }
     }
   }
@@ -973,7 +1093,7 @@ class PlayerCoordinator(
       is RemoteCommand.ClearUpcoming -> clearUpcoming()
       is RemoteCommand.ClearQueue -> clearQueue()
       is RemoteCommand.LoadSnapshot -> loadSnapshotOnPhone(cmd.snapshot, cmd.autoplay != false)
-      is RemoteCommand.StartMix -> cmd.seeds.firstOrNull()?.let { startRadio(it) }
+      is RemoteCommand.StartMix -> startMix(cmd.seeds, append = cmd.append == true)
       is RemoteCommand.PlayCard -> playCard(cmd.card, cmd.mode)
       is RemoteCommand.SetLiked -> toggleLike(cmd.track)
       is RemoteCommand.SetDisliked -> Unit
@@ -1018,7 +1138,11 @@ class PlayerCoordinator(
           )
           if (!event.ad && countedUid != item.uid && event.duration > 0 && event.time >= minOf(30.0, event.duration / 2.0)) {
             countedUid = item.uid
+            val at = System.currentTimeMillis()
             prefs.recordLocalPlay(item.track)
+            _localStats.value = prefs.localStats
+            _localKnown.value = prefs.knownTracks
+            if (remote.isConnected()) remote.sendRecordPlay(item.track, at)
           }
         }
         is EngineEvent.Ended -> {
@@ -1080,6 +1204,7 @@ class PlayerCoordinator(
     else next[track.videoId] = clean
     prefs.localGenres = next
     _localGenres.value = next
+    if (remote.isConnected()) remote.sendSetGenre(listOf(track), clean.ifEmpty { null })
   }
 
   fun fetchGenresForTracks(tracks: List<Track>) {
@@ -1095,15 +1220,21 @@ class PlayerCoordinator(
       var done = 0
       var found = 0
       val next = _localGenres.value.toMutableMap()
+      val delta = mutableMapOf<String, String>()
       try {
         for (track in todo) {
           val genre = GenreClient.lookup(track.title, track.artists.firstOrNull()?.name.orEmpty())
           if (!genre.isNullOrBlank()) {
             next[track.videoId] = genre
+            delta[track.videoId] = genre
             found++
             if (found % 6 == 0) {
               prefs.localGenres = next.toMap()
               _localGenres.value = next.toMap()
+              if (remote.isConnected() && delta.isNotEmpty()) {
+                remote.sendMergeGenres(delta.toMap())
+                delta.clear()
+              }
             }
           }
           done++
@@ -1112,6 +1243,7 @@ class PlayerCoordinator(
         }
         prefs.localGenres = next.toMap()
         _localGenres.value = next.toMap()
+        if (remote.isConnected() && delta.isNotEmpty()) remote.sendMergeGenres(delta.toMap())
         toast("Identified genres for $found songs")
       } finally {
         prefs.localGenres = next.toMap()
@@ -1119,6 +1251,40 @@ class PlayerCoordinator(
         _genreProgress.value = null
       }
     }
+  }
+
+  fun setVisualizerActive(enabled: Boolean) {
+    remote.setVizSubscribed(enabled)
+  }
+
+  suspend fun wakeDesktop(desktop: PairedDesktop): Int {
+    val sent = remote.wakeDesktop(desktop)
+    toast(if (sent > 0) "Sent Wake-on-LAN packet to ${desktop.serverName}" else "No MAC address stored")
+    return sent
+  }
+
+  fun onBluetoothAudioConnected(deviceName: String?) {
+    if (!isRemoteMode() || remote.hostRole.value == "guest") return
+    val label = deviceName?.trim()?.takeIf { it.isNotBlank() } ?: "Bluetooth headphones"
+    if (prefs.autoBluetoothHandoff) {
+      switchToPhone(transferPlayback = true)
+      toast("Switched playback to $label")
+    } else {
+      _bluetoothPrompt.value = label
+    }
+  }
+
+  fun acceptBluetoothPrompt() {
+    val label = _bluetoothPrompt.value
+    _bluetoothPrompt.value = null
+    if (isRemoteMode() && remote.hostRole.value != "guest") {
+      switchToPhone(transferPlayback = true)
+      if (!label.isNullOrBlank()) toast("Switched playback to $label")
+    }
+  }
+
+  fun dismissBluetoothPrompt() {
+    _bluetoothPrompt.value = null
   }
 
   fun stopGenreFetch() {

@@ -18,7 +18,7 @@ import { mixFromCard, playCard } from '../lib/actions'
 import { errText } from '../lib/api'
 import { debounce } from '../lib/util'
 import { applyRemoteHostLibrary, setDisliked, setLiked, useLibrary } from './library'
-import { useMeta } from './meta'
+import { applyRemoteMetaAction, registerRemoteMetaHook, useMeta } from './meta'
 import {
   addToQueue,
   applyRemoteSnapshot,
@@ -262,6 +262,14 @@ export function startRemote(): void {
     }
   })
 
+  registerRemoteMetaHook((action) => {
+    const peer = get().peer
+    if (!peer || peer.status !== 'connected' || peer.hostRole === 'guest') return
+    if (peer.controlMode === 'remote' || action.type === 'recordPlay') {
+      window.api.remote.peerMetaAction(action)
+    }
+  })
+
   useMeta.subscribe(() => pushMetaSoon())
 }
 
@@ -434,6 +442,39 @@ export async function forgetPeerDesktop(serverId: string): Promise<void> {
   applyPeerState(peer)
 }
 
+export async function wakePeerDesktop(serverId: string): Promise<void> {
+  const sent = await window.api.remote.peerWake(serverId)
+  toast(sent > 0 ? 'Wake-on-LAN packet sent' : 'No MAC address stored for this computer')
+}
+
+export function isRemoteGuest(): boolean {
+  const p = get().peer
+  return p?.status === 'connected' && p.hostRole === 'guest'
+}
+
+/** Toggles between this PC and an active paired peer/phone; returns false if nothing is connected. */
+export async function quickToggleOutputTarget(): Promise<boolean> {
+  const s = get()
+  if (s.activeTarget !== 'desktop') {
+    if (s.peer?.status === 'connected' && s.peer.hostRole === 'guest') {
+      toast('Guest mode cannot pull playback off the host')
+      return true
+    }
+    await switchOutputTarget('desktop', true)
+    return true
+  }
+  if (s.peer?.status === 'connected' && s.peer.connectedServerId) {
+    await switchOutputTarget('peer', true)
+    return true
+  }
+  const onlineTarget = s.info?.devices.find((d) => d.connected && d.role !== 'guest')
+  if (onlineTarget) {
+    await switchOutputTarget(onlineTarget.id, true)
+    return true
+  }
+  return false
+}
+
 export async function importPeerSession(): Promise<void> {
   toast('Check the other computer to approve if prompted…')
   const count = await window.api.remote.peerImportSession()
@@ -544,6 +585,14 @@ export function handleRemoteEvent(event: AppEvent): void {
       } else if (event.activeTarget === 'desktop' && peer.controlMode === 'remote') {
         toast(`Playing on ${peer.connectedServerName ?? 'Remote PC'}`)
       }
+      return
+    }
+    case 'remote-meta-action': {
+      applyRemoteMetaAction(event.action)
+      return
+    }
+    case 'remote-error': {
+      toast(event.error, { kind: 'error' })
       return
     }
   }

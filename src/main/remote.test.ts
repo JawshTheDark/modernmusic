@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { createHmac, randomBytes } from 'node:crypto'
 import { connect as tcpConnect } from 'node:net'
 import { test } from 'node:test'
-import { buildMdnsResponse, encodeDnsName, parseMdnsResponse, parseQuestions, readDnsName, SERVICE_TYPE } from './mdns'
+import { buildMagicPacket, buildMdnsResponse, encodeDnsName, localMacAddresses, parseMdnsResponse, parseQuestions, readDnsName, SERVICE_TYPE } from './mdns'
 import { RemoteServer } from './remote'
 import { parseRemotePairUri, RemotePeerClient } from './remoteClient'
-import type { RemoteCommand, RemotePlaybackSnapshot, YtApi } from '../shared/types'
+import type { RemoteCommand, RemoteMetaAction, RemotePlaybackSnapshot, YtApi } from '../shared/types'
 
 const hmac = (code: string, message: string): string =>
   createHmac('sha256', code).update(message).digest('base64url')
@@ -771,5 +771,174 @@ test('3-device simultaneous control: Phone + Surface mirror Desktop, forward whe
   } finally {
     surface.stop()
     hostServer.stop()
+  }
+})
+
+test('Wake-on-LAN builds 102-byte magic packets and Guest QR enforces queue-only permissions', async () => {
+  const pkt = buildMagicPacket('AA:BB:CC:DD:EE:FF')
+  assert.ok(pkt)
+  assert.equal(pkt.length, 102)
+  assert.deepEqual([...pkt.subarray(0, 6)], [0xff, 0xff, 0xff, 0xff, 0xff, 0xff])
+  for (let i = 0; i < 16; i++) {
+    assert.deepEqual([...pkt.subarray(6 + i * 6, 12 + i * 6)], [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff])
+  }
+  assert.equal(buildMagicPacket('00:00:00:00:00:00'), null)
+  assert.equal(buildMagicPacket('invalid-mac'), null)
+  assert.ok(Array.isArray(localMacAddresses()))
+
+  const parsedGuestUri = parseRemotePairUri(
+    'modernmusic://remote?hosts=192.168.1.50&port=8810&code=998877&id=host99&name=PartyPC&role=guest&macs=aa%3Abb%3Acc%3Add%3Aee%3Aff'
+  )
+  assert.equal(parsedGuestUri?.role, 'guest')
+  assert.deepEqual(parsedGuestUri?.macs, ['aa:bb:cc:dd:ee:ff'])
+
+  const stored: Record<string, unknown> = {
+    enabled: true,
+    serverId: 'partyhost01',
+    code: '112233',
+    guestEnabled: false,
+    guestCode: '778899',
+    allowSessionSync: true,
+    devices: []
+  }
+
+  const serverCmds: RemoteCommand[] = []
+  const metaActions: RemoteMetaAction[] = []
+  const host = new RemoteServer({
+    storage: { read: async () => stored, write: async () => undefined },
+    getYt: () =>
+      ({
+        search: async () => ({ tracks: [], videos: [], albums: [], artists: [], playlists: [] }),
+        like: async () => undefined
+      }) as unknown as YtApi,
+    getCookies: async () => [{ name: 'SID', value: 'secret', domain: '.youtube.com' }],
+    lookupLyrics: async () => ({ plain: 'hi' }),
+    lookupShare: async () => ({ host: 'open.spotify.com', path: '/track/1' }),
+    onInfo: () => undefined,
+    onCommand: (_id, _name, cmd) => serverCmds.push(cmd),
+    onTarget: () => undefined,
+    onPhonePlayback: () => undefined,
+    onSyncPrompt: () => undefined,
+    onMetaAction: (_id, _name, action) => metaActions.push(action)
+  })
+  await host.init()
+
+  const base = `http://127.0.0.1:${host.info().port}`
+
+  const ownerPeer = new RemotePeerClient({
+    storage: {
+      read: async () => ({ deviceId: 'surf-owner', deviceName: 'Surface', pairedHosts: [] }),
+      write: async () => undefined
+    },
+    getOwnServerId: () => 'surf-srv',
+    applyCookies: async () => 0,
+    onState: () => undefined,
+    onCommand: () => undefined,
+    onTarget: () => undefined
+  })
+
+  try {
+    // 1. Guest code rejected when guest mode disabled
+    const p1 = (await fetch(`${base}/api/ping`).then((r) => r.json())) as { nonce: string; guestEnabled: boolean }
+    assert.equal(p1.guestEnabled, false)
+    const badGuestRes = await fetch(`${base}/api/pair/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nonce: p1.nonce,
+        cnonce: 'c1',
+        cmac: hmac('778899', `c1.${p1.nonce}`),
+        deviceId: 'guest-phone',
+        deviceName: 'Friend Phone',
+        platform: 'android'
+      })
+    })
+    assert.equal(badGuestRes.status, 401)
+
+    // 2. Enable Guest QR mode and pair with guest code
+    const infoOn = await host.setGuestEnabled(true)
+    assert.equal(infoOn.guestEnabled, true)
+    assert.ok(infoOn.guestQrPayload?.includes('role=guest'))
+
+    const p2 = (await fetch(`${base}/api/ping`).then((r) => r.json())) as { nonce: string; guestEnabled: boolean }
+    assert.equal(p2.guestEnabled, true)
+    const prove = (await fetch(`${base}/api/pair/prove`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nonce: p2.nonce, cnonce: 'c2' })
+    }).then((r) => r.json())) as { smac: string; gsmac?: string }
+    assert.equal(prove.gsmac, hmac('778899', `${p2.nonce}.c2`))
+
+    const confirmGuest = (await fetch(`${base}/api/pair/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nonce: p2.nonce,
+        cnonce: 'c2',
+        cmac: hmac('778899', `c2.${p2.nonce}`),
+        deviceId: 'guest-phone',
+        deviceName: 'Friend Phone',
+        platform: 'android'
+      })
+    }).then((r) => r.json())) as { token: string; role: string }
+    assert.equal(confirmGuest.role, 'guest')
+
+    // Guest REST: search ok, cookies & like & meta blocked with 403
+    const sr = await fetch(`${base}/api/yt/search?q=test`, {
+      headers: { Authorization: `Bearer ${confirmGuest.token}`, 'x-device-id': 'guest-phone' }
+    })
+    assert.equal(sr.status, 200)
+
+    const cookRes = await fetch(`${base}/api/session-cookies`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${confirmGuest.token}`, 'x-device-id': 'guest-phone', 'Content-Type': 'application/json' },
+      body: '{}'
+    })
+    assert.equal(cookRes.status, 403)
+
+    const likeRes = await fetch(`${base}/api/yt/like`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${confirmGuest.token}`, 'x-device-id': 'guest-phone', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ videoId: 'dQw4w9WgXcQ', liked: true })
+    })
+    assert.equal(likeRes.status, 403)
+
+    // Guest WS: addToQueue works, pause/target rejected
+    const gws = await openTestWs(host.info().port, 'guest-phone', confirmGuest.token)
+    const hello = await gws.nextJson()
+    assert.equal(hello.role, 'guest')
+
+    gws.sendJson({ type: 'desktop_command', command: { type: 'pause' } })
+    const rejected = await gws.nextJson()
+    assert.equal(rejected.type, 'command_rejected')
+
+    gws.sendJson({ type: 'request_target', target: 'phone' })
+    const rejectedTarget = await gws.nextJson()
+    assert.equal(rejectedTarget.type, 'command_rejected')
+
+    gws.sendJson({
+      type: 'desktop_command',
+      command: { type: 'addToQueue', tracks: [{ videoId: 'dQw4w9WgXcQ', title: 'Party Track', artists: [{ name: 'DJ' }] }] }
+    })
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(serverCmds.length, 1)
+    assert.equal(serverCmds[0].type, 'addToQueue')
+
+    // Owner peer pairing + two-way meta action sync
+    await ownerPeer.init({ mdns: false })
+    await ownerPeer.pair({ hosts: ['127.0.0.1'], port: host.info().port, code: '112233' })
+    ownerPeer.sendMetaAction({
+      type: 'recordPlay',
+      track: { videoId: 'dQw4w9WgXcQ', title: 'Synced Play', artists: [{ name: 'Artist' }] },
+      at: 1_700_000_000_000
+    })
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(metaActions.length, 1)
+    assert.equal(metaActions[0].type, 'recordPlay')
+
+    gws.close()
+  } finally {
+    ownerPeer.stop()
+    host.stop()
   }
 })

@@ -1,6 +1,5 @@
 package com.modernmusic.android.remote
 
-import android.net.Uri
 import android.util.Base64
 import com.modernmusic.android.data.AppPreferences
 import com.modernmusic.android.model.AlbumDetail
@@ -21,6 +20,7 @@ import com.modernmusic.android.model.RemotePlaybackSnapshot
 import com.modernmusic.android.model.SearchResults
 import com.modernmusic.android.model.SharedLinkInfo
 import com.modernmusic.android.model.Track
+import com.modernmusic.android.model.VizFrame
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,9 +40,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
@@ -53,9 +53,17 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.net.URI
+import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -65,7 +73,9 @@ data class QrPairInfo(
   val port: Int,
   val code: String,
   val serverId: String?,
-  val serverName: String?
+  val serverName: String?,
+  val role: String? = null,
+  val macs: List<String> = emptyList()
 )
 
 data class TargetChangedEvent(
@@ -80,11 +90,13 @@ private data class PingReply(
   val serverId: String = "",
   val serverName: String = "",
   val port: Int = 0,
-  val nonce: String = ""
+  val nonce: String = "",
+  val macs: List<String> = emptyList(),
+  val guestEnabled: Boolean = false
 )
 
 @Serializable
-private data class ProveReply(val smac: String = "")
+private data class ProveReply(val smac: String = "", val gsmac: String = "")
 
 @Serializable
 private data class ConfirmReply(
@@ -92,8 +104,56 @@ private data class ConfirmReply(
   val token: String = "",
   val serverId: String = "",
   val serverName: String = "",
+  val role: String = "owner",
+  val macs: List<String> = emptyList(),
   val error: String? = null
 )
+
+object WakeOnLan {
+  /** Builds a 102-byte IEEE 802.3 magic packet from a MAC address string, or null if invalid. */
+  fun buildMagicPacket(mac: String): ByteArray? {
+    val hex = mac.replace(":", "").replace("-", "").replace(".", "").lowercase()
+    if (hex.length != 12 || hex == "000000000000" || hex.any { it !in '0'..'9' && it !in 'a'..'f' }) return null
+    val bytes = ByteArray(6) { i -> hex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+    return ByteArray(6 + 16 * 6) { idx ->
+      if (idx < 6) 0xFF.toByte() else bytes[(idx - 6) % 6]
+    }
+  }
+
+  /** Sends Wake-on-LAN UDP magic packets over ports 9 and 7 to broadcast + subnet broadcasts. */
+  fun sendPackets(macs: List<String>): Int {
+    val packets = macs.map { it.trim().lowercase() }.distinct().mapNotNull(::buildMagicPacket)
+    if (packets.isEmpty()) return 0
+
+    val targets = linkedSetOf<InetAddress>()
+    runCatching { targets.add(InetAddress.getByName("255.255.255.255")) }
+    runCatching {
+      val ifaces = NetworkInterface.getNetworkInterfaces()
+      while (ifaces != null && ifaces.hasMoreElements()) {
+        val ni = ifaces.nextElement()
+        if (ni.isLoopback || !ni.isUp) continue
+        for (ia in ni.interfaceAddresses) {
+          val bcast = ia.broadcast
+          if (ia.address is Inet4Address && bcast != null) targets.add(bcast)
+        }
+      }
+    }
+
+    DatagramSocket().use { sock ->
+      sock.broadcast = true
+      for (pkt in packets) {
+        for (addr in targets) {
+          for (port in intArrayOf(9, 7)) {
+            runCatching {
+              sock.send(DatagramPacket(pkt, pkt.size, addr, port))
+            }
+          }
+        }
+      }
+    }
+    return packets.size
+  }
+}
 
 @Serializable
 private data class CookiesReply(
@@ -113,21 +173,39 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
       val trimmed = raw.trim()
       if (!trimmed.startsWith("modernmusic://remote")) return null
       return runCatching {
-        val uri = Uri.parse(trimmed)
-        val hosts = uri.getQueryParameter("hosts")
+        val uri = URI(trimmed)
+        val params = uri.rawQuery
+          ?.split("&")
+          ?.mapNotNull { pair ->
+            if (pair.isBlank()) return@mapNotNull null
+            val eq = pair.indexOf('=')
+            val k = URLDecoder.decode(if (eq >= 0) pair.substring(0, eq) else pair, StandardCharsets.UTF_8.name())
+            val v = URLDecoder.decode(if (eq >= 0) pair.substring(eq + 1) else "", StandardCharsets.UTF_8.name())
+            k to v
+          }
+          ?.toMap()
+          .orEmpty()
+        val hosts = (params["hosts"] ?: params["host"])
           ?.split(",")
           ?.map { it.trim() }
           ?.filter { it.isNotBlank() }
           .orEmpty()
-        val port = uri.getQueryParameter("port")?.toIntOrNull() ?: return null
-        val code = uri.getQueryParameter("code")?.trim().orEmpty()
+        val port = params["port"]?.toIntOrNull() ?: return null
+        val code = params["code"]?.trim().orEmpty()
         if (hosts.isEmpty() || port <= 0 || code.length != 6) return null
+        val macs = (params["macs"] ?: params["mac"])
+          ?.split(",")
+          ?.map { it.trim().lowercase() }
+          ?.filter { it.isNotBlank() }
+          .orEmpty()
         QrPairInfo(
           hosts = hosts,
           port = port,
           code = code,
-          serverId = uri.getQueryParameter("id")?.ifBlank { null },
-          serverName = uri.getQueryParameter("name")?.ifBlank { null }
+          serverId = params["id"]?.ifBlank { null },
+          serverName = params["name"]?.ifBlank { null },
+          role = params["role"]?.ifBlank { null },
+          macs = macs
         )
       }.getOrNull()
     }
@@ -169,6 +247,15 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
   private val _lastError = MutableStateFlow<String?>(null)
   val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
+  private val _hostRole = MutableStateFlow("owner")
+  val hostRole: StateFlow<String> = _hostRole.asStateFlow()
+
+  private val _vizFrames = MutableStateFlow<VizFrame?>(null)
+  val vizFrames: StateFlow<VizFrame?> = _vizFrames.asStateFlow()
+
+  private val _serverNotices = MutableSharedFlow<String>(extraBufferCapacity = 16)
+  val serverNotices: SharedFlow<String> = _serverNotices.asSharedFlow()
+
   private val _targetEvents = MutableSharedFlow<TargetChangedEvent>(extraBufferCapacity = 16)
   val targetEvents: SharedFlow<TargetChangedEvent> = _targetEvents.asSharedFlow()
 
@@ -177,6 +264,7 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
 
   @Volatile private var desiredDesktop: PairedDesktop? = null
   @Volatile private var activeWs: WebSocket? = null
+  @Volatile private var vizSubscribed = false
   private var connectJob: Job? = null
   private val reconnectWake = Channel<Unit>(Channel.CONFLATED)
   private val pendingLock = Any()
@@ -191,7 +279,12 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
     return Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
   }
 
-  suspend fun pairAndConnect(hosts: List<String>, port: Int, pin: String): PairedDesktop = withContext(Dispatchers.IO) {
+  suspend fun pairAndConnect(
+    hosts: List<String>,
+    port: Int,
+    pin: String,
+    extraMacs: List<String> = emptyList()
+  ): PairedDesktop = withContext(Dispatchers.IO) {
     val cleanPin = pin.trim()
     require(cleanPin.length == 6 && cleanPin.all { it.isDigit() }) { "Enter the 6-digit PIN shown on your computer" }
     val cleanHosts = hosts.map { it.trim() }.filter { it.isNotBlank() }.distinct()
@@ -218,7 +311,9 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
         }
         val prove = json.decodeFromString<ProveReply>(proveRaw)
         val expectedSmac = hmacBase64Url(cleanPin, "${ping.nonce}.$cnonce")
-        if (prove.smac != expectedSmac) {
+        val matchesOwner = prove.smac == expectedSmac
+        val matchesGuest = prove.gsmac.isNotEmpty() && prove.gsmac == expectedSmac
+        if (!matchesOwner && !matchesGuest) {
           error("Pairing PIN does not match that computer")
         }
 
@@ -251,8 +346,11 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
           hosts = (listOf(host) + cleanHosts).distinct(),
           port = port,
           token = confirm.token,
-          lastConnectedAt = System.currentTimeMillis()
+          lastConnectedAt = System.currentTimeMillis(),
+          macs = (confirm.macs + ping.macs + extraMacs).map { it.lowercase() }.filter { it.isNotBlank() }.distinct(),
+          role = confirm.role.ifBlank { if (matchesGuest && !matchesOwner) "guest" else "owner" }
         )
+        _hostRole.value = desktop.role
         prefs.savePairedDesktop(desktop)
         connect(desktop)
         return@withContext desktop
@@ -334,8 +432,7 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
   private suspend fun tryConnectWs(desktop: PairedDesktop, host: String): Boolean = withContext(Dispatchers.IO) {
     val wsUrl = "ws://$host:${desktop.port}/ws?deviceId=${enc(prefs.deviceId)}&token=${enc(desktop.token)}"
     val req = Request.Builder().url(wsUrl).build()
-    val gate = Object()
-    var settled = false
+    val latch = CountDownLatch(1)
     var opened = false
     var unauthorized = false
 
@@ -344,11 +441,12 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
         opened = true
         activeWs = webSocket
         _activeHost.value = host
+        _hostRole.value = desktop.role
         _connectedDesktop.value = desktop.copy(lastConnectedAt = System.currentTimeMillis())
         _connectionStatus.value = RemoteConnectionStatus.CONNECTED
         _lastError.value = null
         prefs.savePairedDesktop(desktop.copy(hosts = (listOf(host) + desktop.hosts).distinct(), lastConnectedAt = System.currentTimeMillis()))
-        synchronized(gate) { settled = true; gate.notifyAll() }
+        latch.countDown()
       }
 
       override fun onMessage(webSocket: WebSocket, text: String) {
@@ -370,7 +468,7 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
             if (!unauthorized && desiredDesktop?.serverId == desktop.serverId) RemoteConnectionStatus.RECONNECTING
             else RemoteConnectionStatus.DISCONNECTED
         }
-        synchronized(gate) { settled = true; gate.notifyAll() }
+        latch.countDown()
         if (wasActive && !unauthorized && desiredDesktop?.serverId == desktop.serverId) {
           scheduleReconnect(desiredDesktop ?: desktop)
         }
@@ -395,16 +493,14 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
             if (!unauthorized && code != 1000 && desiredDesktop?.serverId == desktop.serverId) RemoteConnectionStatus.RECONNECTING
             else RemoteConnectionStatus.DISCONNECTED
         }
-        synchronized(gate) { settled = true; gate.notifyAll() }
+        latch.countDown()
         if (wasActive && !unauthorized && code != 1000 && desiredDesktop?.serverId == desktop.serverId) {
           scheduleReconnect(desiredDesktop ?: desktop)
         }
       }
     })
 
-    synchronized(gate) {
-      if (!settled) gate.wait(3000L)
-    }
+    latch.await(3000L, TimeUnit.MILLISECONDS)
     if (!opened) {
       ws.cancel()
       if (unauthorized) {
@@ -439,12 +535,34 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
     _connectedDesktop.value = null
     _connectionStatus.value = RemoteConnectionStatus.DISCONNECTED
     _activeTarget.value = "desktop"
+    _hostRole.value = "owner"
+    _vizFrames.value = null
   }
 
   private fun handleWsMessage(raw: String) {
     val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
     when (obj["type"]?.jsonPrimitive?.content) {
+      "command_rejected" -> {
+        obj["error"]?.jsonPrimitive?.content?.let { msg ->
+          _lastError.value = msg
+          _serverNotices.tryEmit(msg)
+        }
+      }
       "hello" -> {
+        val role = obj["role"]?.jsonPrimitive?.content
+        if (role == "guest" || role == "owner") _hostRole.value = role
+        val macs = obj["macs"]?.let { el ->
+          runCatching { el.jsonArray.mapNotNull { it.jsonPrimitive.content.takeIf { m -> m.isNotBlank() } } }.getOrNull()
+        }.orEmpty()
+        val curDesk = _connectedDesktop.value
+        if (curDesk != null && (macs.isNotEmpty() || (role != null && role != curDesk.role))) {
+          val updated = curDesk.copy(
+            macs = (macs + curDesk.macs).distinct(),
+            role = role ?: curDesk.role
+          )
+          _connectedDesktop.value = updated
+          prefs.savePairedDesktop(updated)
+        }
         obj["activeTarget"]?.jsonPrimitive?.content?.let { _activeTarget.value = it }
         obj["desktopState"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.let { el ->
           runCatching { json.decodeFromJsonElement<RemotePlaybackSnapshot>(el) }.getOrNull()?.let { _desktopPlayback.value = it }
@@ -455,7 +573,19 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
         obj["meta"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.let { el ->
           runCatching { json.decodeFromJsonElement<RemoteMetaSnapshot>(el) }.getOrNull()?.let { _desktopMeta.value = it }
         }
+        if (vizSubscribed) {
+          activeWs?.send("{\"type\":\"viz_sub\",\"enabled\":true}")
+        }
         flushPendingCommands()
+      }
+      "viz_frame" -> {
+        val bins = obj["bins"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.let { el ->
+          runCatching { el.jsonArray.map { it.jsonPrimitive.doubleOrNull ?: 0.0 } }.getOrNull()
+        }.orEmpty()
+        val wave = obj["wave"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.let { el ->
+          runCatching { el.jsonArray.map { it.jsonPrimitive.doubleOrNull ?: 0.0 } }.getOrNull()
+        }.orEmpty()
+        _vizFrames.value = VizFrame(bins = bins, wave = wave)
       }
       "desktop_state" -> {
         obj["state"]?.let { el ->
@@ -553,6 +683,39 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
     val ws = activeWs ?: return
     val snapJson = json.encodeToString(snapshot)
     ws.send("{\"type\":\"phone_state\",\"state\":$snapJson}")
+  }
+
+  fun setVizSubscribed(enabled: Boolean) {
+    vizSubscribed = enabled
+    if (!enabled) _vizFrames.value = null
+    activeWs?.send("{\"type\":\"viz_sub\",\"enabled\":$enabled}")
+  }
+
+  fun sendRecordPlay(track: Track, at: Long = System.currentTimeMillis()) {
+    if (_hostRole.value == "guest") return
+    val ws = activeWs ?: return
+    val tJson = json.encodeToString(track)
+    ws.send("{\"type\":\"meta_action\",\"action\":{\"type\":\"recordPlay\",\"track\":$tJson,\"at\":$at}}")
+  }
+
+  fun sendSetGenre(tracks: List<Track>, genre: String?) {
+    if (_hostRole.value == "guest" || tracks.isEmpty()) return
+    val ws = activeWs ?: return
+    val tJson = json.encodeToString(tracks)
+    val gJson = if (genre.isNullOrBlank()) "null" else JSONObject.quote(genre)
+    ws.send("{\"type\":\"meta_action\",\"action\":{\"type\":\"setGenre\",\"tracks\":$tJson,\"genre\":$gJson}}")
+  }
+
+  fun sendMergeGenres(patch: Map<String, String>) {
+    if (_hostRole.value == "guest" || patch.isEmpty()) return
+    val ws = activeWs ?: return
+    val pJson = json.encodeToString(patch)
+    ws.send("{\"type\":\"meta_action\",\"action\":{\"type\":\"mergeGenres\",\"patch\":$pJson}}")
+  }
+
+  suspend fun wakeDesktop(desktop: PairedDesktop): Int = withContext(Dispatchers.IO) {
+    if (desktop.macs.isEmpty()) error("No MAC address saved for ${desktop.serverName} (connect once while awake)")
+    WakeOnLan.sendPackets(desktop.macs)
   }
 
   fun requestTarget(target: String, handoff: RemotePlaybackSnapshot? = null, transfer: Boolean = true): Boolean {

@@ -4,27 +4,39 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
-import android.os.IBinder
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
+import android.service.quicksettings.TileService
+import android.support.v4.media.MediaBrowserCompat
+import android.support.v4.media.MediaDescriptionCompat
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
+import androidx.media.MediaBrowserServiceCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import androidx.media.session.MediaButtonReceiver
 import com.modernmusic.android.MainActivity
 import com.modernmusic.android.ModernMusicApp
 import com.modernmusic.android.R
+import com.modernmusic.android.model.Track
+import com.modernmusic.android.tile.ModernMusicTileService
+import com.modernmusic.android.widget.ModernMusicWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,11 +46,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.URL
 
-class PlaybackService : Service() {
+class PlaybackService : MediaBrowserServiceCompat() {
   companion object {
     private const val CHANNEL_ID = "modern_music_playback"
     private const val NOTIFICATION_ID = 1001
     private const val ACTION_START = "com.modernmusic.android.START_SERVICE"
+    private const val ACTION_RESUME_DESKTOP = "com.modernmusic.android.RESUME_DESKTOP"
+
+    private const val ROOT_ID = "root"
+    private const val NODE_LIKED = "liked"
+    private const val NODE_PLAYLISTS = "playlists"
+    private const val NODE_SONGS = "songs"
+    private const val NODE_TOP = "top"
+    private const val NODE_RECENT = "recent"
 
     fun ensureStarted(context: Context) {
       val intent = Intent(context, PlaybackService::class.java).setAction(ACTION_START)
@@ -59,12 +79,15 @@ class PlaybackService : Service() {
   private var foregroundStarted = false
   private var lastArtUrl: String? = null
   private var cachedArt: Bitmap? = null
+  private var noisyDesktopOffer = false
+  private var audioDeviceCallback: AudioDeviceCallback? = null
 
   private val noisyReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
       if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
         val app = application as ModernMusicApp
         if (app.coordinator.isPlayingOnPhoneNow()) {
+          noisyDesktopOffer = app.coordinator.remote.isConnected() && app.coordinator.hostRole.value != "guest"
           app.coordinator.pause()
         }
       }
@@ -98,11 +121,44 @@ class PlaybackService : Service() {
         override fun onSkipToPrevious() = coord.prev()
         override fun onSeekTo(pos: Long) = coord.seek(pos / 1000.0)
         override fun onStop() = coord.pause()
+        override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
+          if (!mediaId.isNullOrBlank()) handlePlayFromMediaId(mediaId)
+        }
+        override fun onPlayFromSearch(query: String?, extras: Bundle?) {
+          handlePlayFromSearch(query.orEmpty())
+        }
       })
       isActive = true
     }
+    sessionToken = session.sessionToken
 
     registerReceiver(noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+
+    val am = getSystemService(AudioManager::class.java)
+    if (am != null) {
+      var suppressInitial = true
+      Handler(Looper.getMainLooper()).post { suppressInitial = false }
+      val cb = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+          if (suppressInitial) return
+          val bt = addedDevices.firstOrNull { d ->
+            d.isSink && (
+              d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+              d.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+              (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && (
+                d.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                d.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+              ))
+            )
+          }
+          if (bt != null) {
+            (application as ModernMusicApp).coordinator.onBluetoothAudioConnected(bt.productName?.toString())
+          }
+        }
+      }
+      audioDeviceCallback = cb
+      am.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+    }
 
     val coordinator = (application as ModernMusicApp).coordinator
     scope.launch {
@@ -125,9 +181,16 @@ class PlaybackService : Service() {
         val playingLocally = coordinator.isPlayingOnPhoneNow()
         val isPlaying = snap.status == "playing" || snap.status == "loading" || snap.status == "buffering"
         if (playingLocally && isPlaying) {
+          noisyDesktopOffer = false
           acquireWakeLock()
         } else {
           releaseWakeLock()
+        }
+        if (coordinator.isRemoteMode()) noisyDesktopOffer = false
+
+        ModernMusicWidgetProvider.notifyPlaybackChanged(this@PlaybackService)
+        runCatching {
+          TileService.requestListeningState(this@PlaybackService, ComponentName(this@PlaybackService, ModernMusicTileService::class.java))
         }
 
         val stateCode = when (snap.status) {
@@ -215,8 +278,9 @@ class PlaybackService : Service() {
       if (isPlaying) PlaybackStateCompat.ACTION_PAUSE else PlaybackStateCompat.ACTION_PLAY
     )
     val nextIntent = MediaButtonReceiver.buildMediaButtonPendingIntent(this, PlaybackStateCompat.ACTION_SKIP_TO_NEXT)
+    val coord = (application as ModernMusicApp).coordinator
 
-    return NotificationCompat.Builder(this, CHANNEL_ID)
+    val builder = NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.drawable.ic_launcher_foreground)
       .setContentTitle(title)
       .setContentText(artist)
@@ -232,6 +296,18 @@ class PlaybackService : Service() {
         playPauseIntent
       )
       .addAction(android.R.drawable.ic_media_next, "Next", nextIntent)
+
+    if (noisyDesktopOffer && !isPlaying && !coord.isRemoteMode() && coord.remote.isConnected() && coord.hostRole.value != "guest") {
+      val deskPi = PendingIntent.getService(
+        this,
+        42,
+        Intent(this, PlaybackService::class.java).setAction(ACTION_RESUME_DESKTOP),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      )
+      builder.addAction(android.R.drawable.ic_media_ff, "Resume on PC", deskPi)
+    }
+
+    return builder
       .setStyle(
         MediaStyle()
           .setMediaSession(session.sessionToken)
@@ -271,6 +347,14 @@ class PlaybackService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     MediaButtonReceiver.handleIntent(session, intent)
+    if (intent?.action == ACTION_RESUME_DESKTOP) {
+      noisyDesktopOffer = false
+      val coord = (application as ModernMusicApp).coordinator
+      if (coord.remote.isConnected() && coord.hostRole.value != "guest") {
+        coord.switchToDesktop(transferPlayback = true)
+      }
+      return START_STICKY
+    }
     if (!foregroundStarted && intent?.action == ACTION_START) {
       val item = (application as ModernMusicApp).coordinator.playback.value.let { it.queue.getOrNull(it.index) }
       if (item != null) {
@@ -285,6 +369,10 @@ class PlaybackService : Service() {
 
   override fun onDestroy() {
     unregisterReceiver(noisyReceiver)
+    audioDeviceCallback?.let { cb ->
+      getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(cb)
+    }
+    audioDeviceCallback = null
     releaseWakeLock()
     session.isActive = false
     session.release()
@@ -292,5 +380,155 @@ class PlaybackService : Service() {
     super.onDestroy()
   }
 
-  override fun onBind(intent: Intent?): IBinder? = null
+  // ---- Android Auto MediaBrowserServiceCompat ----
+
+  override fun onGetRoot(clientPackageName: String, clientUid: Int, rootHints: Bundle?): BrowserRoot {
+    return BrowserRoot(ROOT_ID, null)
+  }
+
+  override fun onLoadChildren(parentId: String, result: Result<MutableList<MediaBrowserCompat.MediaItem>>) {
+    val coord = (application as ModernMusicApp).coordinator
+    val children = mutableListOf<MediaBrowserCompat.MediaItem>()
+
+    when {
+      parentId == ROOT_ID -> {
+        children.add(browsableItem(NODE_LIKED, "Liked Music", "Your liked tracks"))
+        children.add(browsableItem(NODE_PLAYLISTS, "Playlists", "${coord.playlists.value.size} playlists"))
+        children.add(browsableItem(NODE_SONGS, "Song List", "Extracted library tracks"))
+        children.add(browsableItem(NODE_TOP, "Most Played", "Top tracks across devices"))
+        children.add(browsableItem(NODE_RECENT, "Recently Played", "Latest listening history"))
+      }
+      parentId == NODE_PLAYLISTS -> {
+        coord.playlists.value.take(60).forEach { pl ->
+          val title = if (pl.id == "LM") "Liked Music" else pl.title
+          val count = coord.playlistDetails.value[pl.id]?.tracks?.size
+          val sub = if (count != null) "$count songs" else pl.subtitle?.ifBlank { null } ?: "Playlist"
+          children.add(browsableItem("pl:${pl.id}", title, sub, pl.thumb))
+        }
+      }
+      parentId == NODE_LIKED -> {
+        val tracks = coord.playlistDetails.value["LM"]?.tracks.orEmpty()
+        tracks.filter { it.unavailable != true }.take(80).forEach { t ->
+          children.add(playableItem("trk:LM:${t.videoId}", t))
+        }
+      }
+      parentId.startsWith("pl:") -> {
+        val pid = parentId.removePrefix("pl:")
+        val detail = coord.playlistDetails.value[pid]
+        if (detail != null) {
+          detail.tracks.filter { it.unavailable != true }.take(100).forEach { t ->
+            children.add(playableItem("trk:$pid:${t.videoId}", t))
+          }
+        } else {
+          result.detach()
+          scope.launch {
+            val loaded = runCatching { coord.loadAndCachePlaylist(pid) }.getOrNull()
+            val list = loaded?.tracks.orEmpty()
+              .filter { it.unavailable != true }
+              .take(100)
+              .mapTo(mutableListOf()) { t -> playableItem("trk:$pid:${t.videoId}", t) }
+            result.sendResult(list)
+          }
+          return
+        }
+      }
+      parentId == NODE_SONGS -> {
+        val seen = HashSet<String>()
+        val all = buildList {
+          coord.playlistDetails.value.values.forEach { d ->
+            d.tracks.forEach { t ->
+              if (t.unavailable != true && seen.add(t.videoId)) add(t)
+            }
+          }
+        }
+        all.take(100).forEach { t -> children.add(playableItem("trk:songs:${t.videoId}", t)) }
+      }
+      parentId == NODE_TOP -> {
+        val known = coord.knownTracks.value
+        val stats = coord.stats.value
+        val sorted = stats.entries
+          .sortedByDescending { it.value.plays }
+          .mapNotNull { known[it.key] }
+          .filter { it.unavailable != true }
+          .take(80)
+        sorted.forEach { t -> children.add(playableItem("trk:top:${t.videoId}", t)) }
+      }
+      parentId == NODE_RECENT -> {
+        val known = coord.knownTracks.value
+        val stats = coord.stats.value
+        val sorted = stats.entries
+          .sortedByDescending { it.value.last }
+          .mapNotNull { known[it.key] }
+          .filter { it.unavailable != true }
+          .take(80)
+        sorted.forEach { t -> children.add(playableItem("trk:recent:${t.videoId}", t)) }
+      }
+    }
+
+    result.sendResult(children)
+  }
+
+  private fun browsableItem(id: String, title: String, subtitle: String, thumbUrl: String? = null): MediaBrowserCompat.MediaItem {
+    val desc = MediaDescriptionCompat.Builder()
+      .setMediaId(id)
+      .setTitle(title)
+      .setSubtitle(subtitle)
+      .apply { if (!thumbUrl.isNullOrBlank()) setIconUri(Uri.parse(thumbUrl)) }
+      .build()
+    return MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_BROWSABLE)
+  }
+
+  private fun playableItem(mediaId: String, track: Track): MediaBrowserCompat.MediaItem {
+    val desc = MediaDescriptionCompat.Builder()
+      .setMediaId(mediaId)
+      .setTitle(track.title)
+      .setSubtitle(track.artistNames())
+      .setDescription(track.album?.name)
+      .apply { if (!track.thumb.isNullOrBlank()) setIconUri(Uri.parse(track.thumb)) }
+      .build()
+    return MediaBrowserCompat.MediaItem(desc, MediaBrowserCompat.MediaItem.FLAG_PLAYABLE)
+  }
+
+  private fun handlePlayFromMediaId(mediaId: String) {
+    val coord = (application as ModernMusicApp).coordinator
+    if (!mediaId.startsWith("trk:")) return
+    val rest = mediaId.removePrefix("trk:")
+    val sep = rest.indexOf(':')
+    if (sep <= 0) return
+    val source = rest.substring(0, sep)
+    val videoId = rest.substring(sep + 1)
+
+    val tracks: List<Track> = when (source) {
+      "songs" -> {
+        val seen = HashSet<String>()
+        buildList {
+          coord.playlistDetails.value.values.forEach { d ->
+            d.tracks.forEach { t -> if (t.unavailable != true && seen.add(t.videoId)) add(t) }
+          }
+        }
+      }
+      "top" -> coord.stats.value.entries.sortedByDescending { it.value.plays }.mapNotNull { coord.knownTracks.value[it.key] }
+      "recent" -> coord.stats.value.entries.sortedByDescending { it.value.last }.mapNotNull { coord.knownTracks.value[it.key] }
+      else -> coord.playlistDetails.value[source]?.tracks.orEmpty()
+    }
+    val idx = tracks.indexOfFirst { it.videoId == videoId }.coerceAtLeast(0)
+    if (tracks.isNotEmpty()) {
+      coord.playTracks(tracks, idx)
+    }
+  }
+
+  private fun handlePlayFromSearch(query: String) {
+    val coord = (application as ModernMusicApp).coordinator
+    val q = query.trim()
+    if (q.isEmpty()) {
+      coord.play()
+      return
+    }
+    scope.launch {
+      val res = runCatching { coord.yt.search(q, "songs") }.getOrNull()
+        ?: runCatching { coord.yt.search(q) }.getOrNull()
+      val list = res?.tracks.orEmpty().ifEmpty { res?.videos.orEmpty() }
+      if (list.isNotEmpty()) coord.playTracks(list, 0)
+    }
+  }
 }
