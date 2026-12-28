@@ -14,11 +14,14 @@ import com.modernmusic.android.player.GenreClient
 import com.modernmusic.android.player.LyricsClient
 import com.modernmusic.android.player.SmartEvaluator
 import com.modernmusic.android.remote.DesktopRemoteClient
+import com.modernmusic.android.remote.RemoteReconnectPolicy
 import com.modernmusic.android.remote.WakeOnLan
+import com.modernmusic.android.ui.screens.NowPlayingSwipeGesture
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -119,5 +122,55 @@ class CoreUnitTests {
     assertEquals("guest", qr!!.role)
     assertEquals(listOf("aa:bb:cc:dd:ee:ff"), qr.macs)
     assertEquals("654321", qr.code)
+  }
+
+  @Test
+  fun reconnectPolicyBoundsRetriesAndRespectsExplicitDisconnect() {
+    assertEquals(1, RemoteReconnectPolicy.INITIAL_PROBE_ATTEMPTS)
+    assertTrue(RemoteReconnectPolicy.TRANSIENT_DROP_MAX_ATTEMPTS in 2..4)
+    assertEquals(1000L, RemoteReconnectPolicy.nextBackoffMs(0))
+    assertEquals(2000L, RemoteReconnectPolicy.nextBackoffMs(1))
+    assertEquals(4000L, RemoteReconnectPolicy.nextBackoffMs(2))
+    assertEquals(4000L, RemoteReconnectPolicy.nextBackoffMs(9))
+
+    assertTrue(
+      RemoteReconnectPolicy.shouldReconnectOnMdns(
+        serverId = "pc-1",
+        hasActiveWs = false,
+        isConnecting = false,
+        explicitDisconnect = false,
+        pairedServerIds = listOf("pc-1")
+      )
+    )
+    assertFalse(
+      RemoteReconnectPolicy.shouldReconnectOnMdns(
+        serverId = "pc-1",
+        hasActiveWs = false,
+        isConnecting = false,
+        explicitDisconnect = true,
+        pairedServerIds = listOf("pc-1")
+      )
+    )
+    assertFalse(
+      RemoteReconnectPolicy.shouldReconnectOnMdns(
+        serverId = "unknown-pc",
+        hasActiveWs = false,
+        isConnecting = false,
+        explicitDisconnect = false,
+        pairedServerIds = listOf("pc-1")
+      )
+    )
+  }
+
+  @Test
+  fun nowPlayingSwipeGestureResolvesNextAndPrevPastThreshold() {
+    val threshold = 80f
+    assertEquals(1, NowPlayingSwipeGesture.resolveDirection(-100f, threshold))
+    assertEquals(1, NowPlayingSwipeGesture.resolveDirection(-80f, threshold))
+    assertEquals(-1, NowPlayingSwipeGesture.resolveDirection(100f, threshold))
+    assertEquals(-1, NowPlayingSwipeGesture.resolveDirection(80f, threshold))
+    assertEquals(0, NowPlayingSwipeGesture.resolveDirection(-79.5f, threshold))
+    assertEquals(0, NowPlayingSwipeGesture.resolveDirection(79.5f, threshold))
+    assertEquals(0, NowPlayingSwipeGesture.resolveDirection(0f, threshold))
   }
 }

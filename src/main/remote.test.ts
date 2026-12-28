@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { createHmac, randomBytes } from 'node:crypto'
-import { connect as tcpConnect } from 'node:net'
+import { connect as tcpConnect, createServer } from 'node:net'
 import { test } from 'node:test'
 import { buildMagicPacket, buildMdnsResponse, encodeDnsName, localMacAddresses, parseMdnsResponse, parseQuestions, readDnsName, SERVICE_TYPE } from './mdns'
 import { RemoteServer } from './remote'
-import { parseRemotePairUri, RemotePeerClient } from './remoteClient'
+import { parseRemotePairUri, PEER_RECONNECT_MAX_ATTEMPTS, RemotePeerClient } from './remoteClient'
 import type { RemoteCommand, RemoteMetaAction, RemotePlaybackSnapshot, YtApi } from '../shared/types'
 
 const hmac = (code: string, message: string): string =>
@@ -940,5 +940,149 @@ test('Wake-on-LAN builds 102-byte magic packets and Guest QR enforces queue-only
   } finally {
     ownerPeer.stop()
     host.stop()
+  }
+})
+
+test('RemotePeerClient settles cleanly to standalone mode when host is unreachable and caps drop retries', async () => {
+  // Reserve and immediately release a localhost port so connection refuses immediately.
+  const unusedPort = await new Promise<number>((resolve, reject) => {
+    const s = createServer()
+    s.once('error', reject)
+    s.listen(0, '127.0.0.1', () => {
+      const addr = s.address()
+      const port = typeof addr === 'object' && addr ? addr.port : 0
+      s.close(() => resolve(port))
+    })
+  })
+  assert.ok(unusedPort > 0)
+  assert.equal(PEER_RECONNECT_MAX_ATTEMPTS, 3)
+
+  const persisted = {
+    deviceId: 'surface-peer-standalone',
+    deviceName: 'Linux Surface',
+    pairedHosts: [
+      {
+        serverId: 'home-pc-offline',
+        serverName: 'Home Studio PC',
+        hosts: ['127.0.0.1'],
+        port: unusedPort,
+        token: 'tok-offline',
+        lastConnectedAt: Date.now()
+      }
+    ]
+  }
+  const seenStatuses: string[] = []
+  const peer = new RemotePeerClient({
+    storage: {
+      read: async () => persisted,
+      write: async (data) => {
+        Object.assign(persisted, data)
+      }
+    },
+    getOwnServerId: () => 'own-surface-id',
+    applyCookies: async () => 0,
+    onCommand: () => undefined,
+    onTarget: () => undefined,
+    onState: (s) => seenStatuses.push(s.status),
+    onError: () => undefined
+  })
+
+  try {
+    await peer.init({ mdns: false })
+    await new Promise((r) => setTimeout(r, 250))
+
+    // Must not spin in endless connecting/reconnecting states or expose an offline error banner.
+    const st = peer.state()
+    assert.equal(st.status, 'disconnected')
+    assert.equal(st.connectedServerId, null)
+    assert.equal(st.controlMode, 'local')
+    assert.equal(st.error, null)
+    assert.ok(!seenStatuses.includes('reconnecting'), `unexpected reconnecting state: ${seenStatuses.join(',')}`)
+  } finally {
+    peer.stop()
+  }
+
+  // Also test bounded reconnect expiry after an active session drops unexpectedly.
+  const dropStored: Record<string, unknown> = {
+    enabled: true,
+    serverId: 'drop-srv',
+    code: '445566',
+    allowSessionSync: true,
+    devices: []
+  }
+  const srv = new RemoteServer({
+    storage: { read: async () => dropStored, write: async () => undefined },
+    getYt: () =>
+      ({
+        home: async () => ({ chips: [], sections: [] }),
+        search: async () => ({ tracks: [], playlists: [], artists: [], albums: [] }),
+        suggest: async () => [],
+        libraryPlaylists: async () => [],
+        history: async () => [],
+        playlist: async () => ({ id: '', title: '', tracks: [] }),
+        album: async () => ({ id: '', title: '', tracks: [] }),
+        artist: async () => ({ id: '', name: '' }),
+        radio: async () => ({ id: '', title: '', tracks: [] }),
+        track: async () => null,
+        like: async () => ({ ok: true }),
+        dislike: async () => ({ ok: true }),
+        playlistAdd: async () => ({ ok: true }),
+        playlistRemove: async () => ({ ok: true }),
+        playlistMove: async () => ({ ok: true }),
+        playlistCreate: async () => ({ id: 'x', ok: true }),
+        playlistDelete: async () => ({ ok: true }),
+        playlistRename: async () => ({ ok: true })
+      }) as unknown as YtApi,
+    getCookies: async () => [],
+    lookupLyrics: async () => null,
+    lookupShare: async () => ({ host: 'music.youtube.com', path: '/' }),
+    onInfo: () => undefined,
+    onCommand: () => undefined,
+    onTarget: () => undefined,
+    onPhonePlayback: () => undefined,
+    onSyncPrompt: () => undefined
+  })
+  await srv.init()
+
+  const dropStatuses: string[] = []
+  let dropStore: unknown = { deviceId: 'drop-peer', deviceName: 'Surface', pairedHosts: [] }
+  const dropPeer = new RemotePeerClient({
+    storage: {
+      read: async () => dropStore,
+      write: async (d) => {
+        dropStore = d
+      }
+    },
+    getOwnServerId: () => 'drop-peer-srv',
+    applyCookies: async () => 0,
+    onCommand: () => undefined,
+    onTarget: () => undefined,
+    onState: (s) => dropStatuses.push(s.status),
+    onError: () => undefined
+  })
+
+  try {
+    await dropPeer.init({ mdns: false })
+    await dropPeer.pair({ hosts: ['127.0.0.1'], port: srv.info().port, code: '445566' })
+    assert.equal(dropPeer.state().status, 'connected')
+    assert.equal(dropPeer.state().controlMode, 'remote')
+
+    // Host goes offline (user leaves home network). Bounded retries must settle cleanly to standalone.
+    srv.stop()
+    const deadline = Date.now() + 7500
+    while (Date.now() < deadline && dropPeer.state().status !== 'disconnected') {
+      await new Promise((r) => setTimeout(r, 150))
+    }
+    // Wait briefly beyond max backoff to confirm retries stay stopped.
+    await new Promise((r) => setTimeout(r, 600))
+    const finalState = dropPeer.state()
+    assert.equal(finalState.status, 'disconnected')
+    assert.equal(finalState.connectedServerId, null)
+    assert.equal(finalState.controlMode, 'local')
+    assert.equal(finalState.error, null)
+    assert.ok(dropStatuses.includes('reconnecting'))
+  } finally {
+    dropPeer.stop()
+    srv.stop()
   }
 })

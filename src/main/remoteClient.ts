@@ -102,6 +102,9 @@ export function parseRemotePairUri(raw: string): ParsedPairUri | null {
   }
 }
 
+export const PEER_RECONNECT_MAX_ATTEMPTS = 3
+export const PEER_QUIET_PROBE_TIMEOUT_MS = 1500
+
 export class RemotePeerClient {
   private persisted: StoredPeers = {
     deviceId: randomUUID(),
@@ -124,6 +127,7 @@ export class RemotePeerClient {
   private intentionalClose = false
   private reconnectTimer: NodeJS.Timeout | null = null
   private attempt = 0
+  private reconnectAttempts = 0
   private hostWantsViz = false
   private remoteVizWanted = false
   private lastVizSentAt = 0
@@ -159,7 +163,7 @@ export class RemotePeerClient {
         this.discovered = list
         this.emitState()
         const target = this.activeHost ?? this.persisted.pairedHosts[0]
-        if (target && !this.intentionalClose && (this.status === 'reconnecting' || this.status === 'disconnected')) {
+        if (target && !this.intentionalClose && !this.ws && this.status !== 'connecting') {
           const hit = list.find((d) => d.serverId === target.serverId)
           if (hit) {
             const updated: PairedHost = {
@@ -168,7 +172,8 @@ export class RemotePeerClient {
               port: hit.port
             }
             this.clearReconnect()
-            void this.connectHost(updated, hit.host).catch(() => this.scheduleReconnect())
+            this.reconnectAttempts = 0
+            void this.connectHost(updated, hit.host, { quiet: true, timeoutMs: PEER_QUIET_PROBE_TIMEOUT_MS }).catch(() => undefined)
           }
         }
       })
@@ -176,10 +181,10 @@ export class RemotePeerClient {
     }
     this.emitState()
 
-    // Auto-reconnect quietly to the most recent paired desktop host.
+    // Quietly probe once at launch; settle into standalone local mode if the home host isn't reachable.
     const latest = this.persisted.pairedHosts[0]
     if (latest) {
-      void this.connectHost(latest).catch(() => undefined)
+      void this.connectHost(latest, undefined, { quiet: true, timeoutMs: PEER_QUIET_PROBE_TIMEOUT_MS }).catch(() => undefined)
     }
   }
 
@@ -318,7 +323,11 @@ export class RemotePeerClient {
     return this.state()
   }
 
-  private async connectHost(host: PairedHost, preferredIp?: string): Promise<void> {
+  private async connectHost(
+    host: PairedHost,
+    preferredIp?: string,
+    options?: { quiet?: boolean; timeoutMs?: number; preserveOnFail?: boolean }
+  ): Promise<void> {
     this.clearReconnect()
     this.intentionalClose = true
     this.ws?.close(1000, 'switching')
@@ -333,7 +342,8 @@ export class RemotePeerClient {
     try {
       const mDnsMatch = this.discovered.find((d) => d.serverId === host.serverId)
       const candidates = [...new Set([preferredIp, mDnsMatch?.host, ...host.hosts].filter((x): x is string => !!x))]
-      const ping = await this.probeFirst(candidates, mDnsMatch?.port ?? host.port, host.serverId)
+      const ping = await this.probeFirst(candidates, mDnsMatch?.port ?? host.port, host.serverId, options?.timeoutMs)
+      if (this.intentionalClose) return
 
       const mergedMacs = [...new Set([...(ping.macs ?? []), ...(host.macs ?? [])])]
       const updated: PairedHost = {
@@ -376,13 +386,21 @@ export class RemotePeerClient {
       )
       this.ws = conn
       this.attempt = 0
+      this.reconnectAttempts = 0
       this.status = 'connected'
       this.error = null
       this.emitState()
     } catch (err) {
       this.ws = null
-      this.status = 'disconnected'
-      this.error = err instanceof Error ? err.message : 'Could not connect'
+      if (options?.preserveOnFail && !this.intentionalClose) {
+        this.status = 'reconnecting'
+        this.error = null
+      } else {
+        this.status = 'disconnected'
+        this.activeHost = null
+        this.activeIp = null
+        this.error = options?.quiet ? null : err instanceof Error ? err.message : 'Could not connect'
+      }
       this.emitState()
       throw err
     }
@@ -630,11 +648,28 @@ export class RemotePeerClient {
   private scheduleReconnect(): void {
     this.clearReconnect()
     const host = this.activeHost
-    if (!host || this.intentionalClose) return
-    const wait = Math.min(1000 * Math.pow(1.5, this.attempt++), 8_000)
+    if (!host || this.intentionalClose || this.reconnectAttempts >= PEER_RECONNECT_MAX_ATTEMPTS) {
+      this.attempt = 0
+      this.reconnectAttempts = 0
+      this.activeHost = null
+      this.activeIp = null
+      this.status = 'disconnected'
+      this.controlMode = 'local'
+      this.error = null
+      this.emitState()
+      return
+    }
+    this.reconnectAttempts += 1
+    this.status = 'reconnecting'
+    this.emitState()
+    const wait = Math.min(1000 * Math.pow(1.5, this.attempt++), 4_000)
     this.reconnectTimer = setTimeout(() => {
       if (!this.intentionalClose && this.activeHost?.serverId === host.serverId) {
-        void this.connectHost(host).catch(() => this.scheduleReconnect())
+        void this.connectHost(host, undefined, {
+          quiet: true,
+          timeoutMs: PEER_QUIET_PROBE_TIMEOUT_MS,
+          preserveOnFail: true
+        }).catch(() => this.scheduleReconnect())
       }
     }, wait)
   }
@@ -735,12 +770,13 @@ export class RemotePeerClient {
   private async probeFirst(
     hosts: string[],
     port: number,
-    expectedServerId?: string
+    expectedServerId?: string,
+    timeoutMs = 3500
   ): Promise<{ ip: string; port: number; nonce: string; serverId: string; serverName: string; macs?: string[] }> {
     let lastErr: Error | null = null
     for (const ip of hosts) {
       try {
-        const res = await fetch(`http://${ip}:${port}/api/ping`, { signal: AbortSignal.timeout(3500) })
+        const res = await fetch(`http://${ip}:${port}/api/ping`, { signal: AbortSignal.timeout(timeoutMs) })
         const body = (await res.json()) as {
           app?: string
           nonce?: string

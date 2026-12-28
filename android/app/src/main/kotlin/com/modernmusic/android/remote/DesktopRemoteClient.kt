@@ -109,6 +109,23 @@ private data class ConfirmReply(
   val error: String? = null
 )
 
+object RemoteReconnectPolicy {
+  const val INITIAL_PROBE_ATTEMPTS = 1
+  const val MANUAL_CONNECT_ATTEMPTS = 2
+  const val TRANSIENT_DROP_MAX_ATTEMPTS = 3
+
+  fun nextBackoffMs(retryIndex: Int): Long =
+    (1000L * (1L shl minOf(retryIndex.coerceAtLeast(0), 2))).coerceAtMost(4000L)
+
+  fun shouldReconnectOnMdns(
+    serverId: String,
+    hasActiveWs: Boolean,
+    isConnecting: Boolean,
+    explicitDisconnect: Boolean,
+    pairedServerIds: Collection<String>
+  ): Boolean = !hasActiveWs && !isConnecting && !explicitDisconnect && pairedServerIds.contains(serverId)
+}
+
 object WakeOnLan {
   /** Builds a 102-byte IEEE 802.3 magic packet from a MAC address string, or null if invalid. */
   fun buildMagicPacket(mac: String): ByteArray? {
@@ -263,12 +280,21 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
   val phoneCommands: SharedFlow<RemoteCommand> = _phoneCommands.asSharedFlow()
 
   @Volatile private var desiredDesktop: PairedDesktop? = null
+  @Volatile private var explicitDisconnect = false
   @Volatile private var activeWs: WebSocket? = null
   @Volatile private var vizSubscribed = false
   private var connectJob: Job? = null
   private val reconnectWake = Channel<Unit>(Channel.CONFLATED)
   private val pendingLock = Any()
   private val pendingCommands = mutableListOf<RemoteCommand>()
+
+  private val probeWsHttp by lazy {
+    http.newBuilder()
+      .connectTimeout(1400, TimeUnit.MILLISECONDS)
+      .readTimeout(0, TimeUnit.MILLISECONDS)
+      .pingInterval(8, TimeUnit.SECONDS)
+      .build()
+  }
 
   fun isConnected(): Boolean = _connectionStatus.value == RemoteConnectionStatus.CONNECTED && activeWs != null
 
@@ -361,7 +387,38 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
     throw (lastErr ?: IllegalStateException("Could not reach Modern Music on your network"))
   }
 
+  /** Quiet startup/LAN-return probe: tries once quickly and settles cleanly into standalone mode if unreachable. */
+  fun autoConnect(desktop: PairedDesktop) {
+    if (explicitDisconnect) return
+    if (activeWs != null && _connectedDesktop.value?.serverId == desktop.serverId) return
+    if (connectJob?.isActive == true && desiredDesktop?.serverId == desktop.serverId) return
+    startConnect(
+      desktop = desktop,
+      maxAttempts = RemoteReconnectPolicy.INITIAL_PROBE_ATTEMPTS,
+      quietOnFail = true,
+      fastProbe = true,
+      initialStatus = RemoteConnectionStatus.CONNECTING
+    )
+  }
+
   fun connect(desktop: PairedDesktop) {
+    explicitDisconnect = false
+    startConnect(
+      desktop = desktop,
+      maxAttempts = RemoteReconnectPolicy.MANUAL_CONNECT_ATTEMPTS,
+      quietOnFail = false,
+      fastProbe = false,
+      initialStatus = RemoteConnectionStatus.CONNECTING
+    )
+  }
+
+  private fun startConnect(
+    desktop: PairedDesktop,
+    maxAttempts: Int,
+    quietOnFail: Boolean,
+    fastProbe: Boolean,
+    initialStatus: RemoteConnectionStatus
+  ) {
     desiredDesktop = desktop
     _lastError.value = null
     connectJob?.cancel()
@@ -370,17 +427,30 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
 
     connectJob = scope.launch {
       var attempt = 0
-      while (isActive && desiredDesktop?.serverId == desktop.serverId) {
+      while (isActive && desiredDesktop?.serverId == desktop.serverId && attempt < maxAttempts) {
         val current = desiredDesktop ?: break
         _connectedDesktop.value = current
-        _connectionStatus.value = if (attempt == 0) RemoteConnectionStatus.CONNECTING else RemoteConnectionStatus.RECONNECTING
-        val connected = openFirstReachableWs(current)
-        if (!connected && isActive && desiredDesktop?.serverId == desktop.serverId) {
-          attempt++
-          val backoff = (1000L * (1L shl minOf(attempt, 3))).coerceAtMost(8000L)
+        _connectionStatus.value = if (attempt == 0) initialStatus else RemoteConnectionStatus.RECONNECTING
+        val connected = openFirstReachableWs(current, fastProbe = fastProbe, suppressErrors = quietOnFail)
+        if (connected) return@launch
+        attempt++
+        if (isActive && desiredDesktop?.serverId == desktop.serverId && attempt < maxAttempts) {
+          val backoff = RemoteReconnectPolicy.nextBackoffMs(attempt - 1)
           withTimeoutOrNull(backoff) { reconnectWake.receive() }
-        } else {
-          break
+        }
+      }
+      if (isActive && desiredDesktop?.serverId == desktop.serverId && activeWs == null) {
+        desiredDesktop = null
+        synchronized(pendingLock) { pendingCommands.clear() }
+        _connectedDesktop.value = null
+        _connectionStatus.value = RemoteConnectionStatus.DISCONNECTED
+        _activeTarget.value = "desktop"
+        _hostRole.value = "owner"
+        _vizFrames.value = null
+        if (quietOnFail) {
+          _lastError.value = null
+        } else if (_lastError.value.isNullOrBlank()) {
+          _lastError.value = "Could not reach ${desktop.serverName} on local Wi-Fi"
         }
       }
     }
@@ -388,25 +458,52 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
 
   fun nudgeReconnect() {
     reconnectWake.trySend(Unit)
-    val desktop = desiredDesktop ?: return
-    if (activeWs == null && connectJob?.isActive != true) {
-      connect(desktop)
-    }
+  }
+
+  /** Called when leaving local Wi-Fi/Ethernet (e.g., moving onto cellular or offline) so probes stop immediately. */
+  fun onLeftLanNetwork() {
+    if (activeWs != null) return
+    desiredDesktop = null
+    synchronized(pendingLock) { pendingCommands.clear() }
+    connectJob?.cancel()
+    connectJob = null
+    _connectedDesktop.value = null
+    _activeHost.value = null
+    _connectionStatus.value = RemoteConnectionStatus.DISCONNECTED
+    _lastError.value = null
   }
 
   fun onMdnsDiscovered(list: List<DiscoveredDesktop>) {
-    val target = desiredDesktop ?: return
+    if (explicitDisconnect) return
+    val paired = prefs.pairedDesktops
+    val target = desiredDesktop ?: paired.firstOrNull { saved -> list.any { it.serverId == saved.serverId } } ?: return
     val hit = list.find { it.serverId == target.serverId } ?: return
     val alreadyPrimary = target.hosts.firstOrNull() == hit.host && target.port == hit.port
-    if (!alreadyPrimary) {
-      val updated = updateDesktopHosts(target, hit.host, hit.port)
+    val updated = if (alreadyPrimary) {
+      target
+    } else {
+      updateDesktopHosts(target, hit.host, hit.port)
+    }
+    if (desiredDesktop?.serverId == updated.serverId) {
       desiredDesktop = updated
       if (_connectedDesktop.value?.serverId == updated.serverId) {
         _connectedDesktop.value = updated
       }
     }
     if (activeWs == null) {
-      nudgeReconnect()
+      if (connectJob?.isActive == true && desiredDesktop?.serverId == updated.serverId) {
+        reconnectWake.trySend(Unit)
+      } else if (
+        RemoteReconnectPolicy.shouldReconnectOnMdns(
+          serverId = updated.serverId,
+          hasActiveWs = activeWs != null,
+          isConnecting = connectJob?.isActive == true,
+          explicitDisconnect = explicitDisconnect,
+          pairedServerIds = paired.map { it.serverId }
+        )
+      ) {
+        autoConnect(updated)
+      }
     }
   }
 
@@ -420,23 +517,33 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
     return merged
   }
 
-  private suspend fun openFirstReachableWs(desktop: PairedDesktop): Boolean {
+  private suspend fun openFirstReachableWs(
+    desktop: PairedDesktop,
+    fastProbe: Boolean = false,
+    suppressErrors: Boolean = false
+  ): Boolean {
     val ordered = (listOfNotNull(_activeHost.value) + desktop.hosts).distinct()
     for (host in ordered) {
-      val ok = tryConnectWs(desktop, host)
+      val ok = tryConnectWs(desktop, host, fastProbe = fastProbe, suppressErrors = suppressErrors)
       if (ok) return true
     }
     return false
   }
 
-  private suspend fun tryConnectWs(desktop: PairedDesktop, host: String): Boolean = withContext(Dispatchers.IO) {
+  private suspend fun tryConnectWs(
+    desktop: PairedDesktop,
+    host: String,
+    fastProbe: Boolean = false,
+    suppressErrors: Boolean = false
+  ): Boolean = withContext(Dispatchers.IO) {
     val wsUrl = "ws://$host:${desktop.port}/ws?deviceId=${enc(prefs.deviceId)}&token=${enc(desktop.token)}"
     val req = Request.Builder().url(wsUrl).build()
     val latch = CountDownLatch(1)
     var opened = false
     var unauthorized = false
+    val client = if (fastProbe) probeWsHttp else wsHttp
 
-    val ws = wsHttp.newWebSocket(req, object : WebSocketListener() {
+    val ws = client.newWebSocket(req, object : WebSocketListener() {
       override fun onOpen(webSocket: WebSocket, response: Response) {
         opened = true
         activeWs = webSocket
@@ -457,7 +564,7 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
         if (response?.code == 401) {
           unauthorized = true
           _lastError.value = "Desktop unpaired this phone. Pair again."
-        } else {
+        } else if (!suppressErrors) {
           _lastError.value = t.message
         }
         val wasActive = activeWs == webSocket
@@ -465,11 +572,11 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
           activeWs = null
           _activeHost.value = null
           _connectionStatus.value =
-            if (!unauthorized && desiredDesktop?.serverId == desktop.serverId) RemoteConnectionStatus.RECONNECTING
+            if (!unauthorized && !explicitDisconnect && desiredDesktop?.serverId == desktop.serverId) RemoteConnectionStatus.RECONNECTING
             else RemoteConnectionStatus.DISCONNECTED
         }
         latch.countDown()
-        if (wasActive && !unauthorized && desiredDesktop?.serverId == desktop.serverId) {
+        if (wasActive && !unauthorized && !explicitDisconnect && desiredDesktop?.serverId == desktop.serverId) {
           scheduleReconnect(desiredDesktop ?: desktop)
         }
       }
@@ -490,17 +597,17 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
           activeWs = null
           _activeHost.value = null
           _connectionStatus.value =
-            if (!unauthorized && code != 1000 && desiredDesktop?.serverId == desktop.serverId) RemoteConnectionStatus.RECONNECTING
+            if (!unauthorized && !explicitDisconnect && code != 1000 && desiredDesktop?.serverId == desktop.serverId) RemoteConnectionStatus.RECONNECTING
             else RemoteConnectionStatus.DISCONNECTED
         }
         latch.countDown()
-        if (wasActive && !unauthorized && code != 1000 && desiredDesktop?.serverId == desktop.serverId) {
+        if (wasActive && !unauthorized && !explicitDisconnect && code != 1000 && desiredDesktop?.serverId == desktop.serverId) {
           scheduleReconnect(desiredDesktop ?: desktop)
         }
       }
     })
 
-    latch.await(3000L, TimeUnit.MILLISECONDS)
+    latch.await(if (fastProbe) 1600L else 3000L, TimeUnit.MILLISECONDS)
     if (!opened) {
       ws.cancel()
       if (unauthorized) {
@@ -515,25 +622,35 @@ class DesktopRemoteClient(private val prefs: AppPreferences) {
   }
 
   private fun scheduleReconnect(desktop: PairedDesktop) {
+    if (explicitDisconnect) return
     connectJob?.cancel()
     connectJob = scope.launch {
-      withTimeoutOrNull(1200L) { reconnectWake.receive() }
+      withTimeoutOrNull(900L) { reconnectWake.receive() }
       val latest = desiredDesktop ?: return@launch
-      if (isActive && latest.serverId == desktop.serverId && activeWs == null) {
-        connect(latest)
+      if (isActive && !explicitDisconnect && latest.serverId == desktop.serverId && activeWs == null) {
+        startConnect(
+          desktop = latest,
+          maxAttempts = RemoteReconnectPolicy.TRANSIENT_DROP_MAX_ATTEMPTS,
+          quietOnFail = true,
+          fastProbe = true,
+          initialStatus = RemoteConnectionStatus.RECONNECTING
+        )
       }
     }
   }
 
   fun disconnect() {
+    explicitDisconnect = true
     desiredDesktop = null
     synchronized(pendingLock) { pendingCommands.clear() }
     connectJob?.cancel()
+    connectJob = null
     activeWs?.close(1000, "user disconnected")
     activeWs = null
     _activeHost.value = null
     _connectedDesktop.value = null
     _connectionStatus.value = RemoteConnectionStatus.DISCONNECTED
+    _lastError.value = null
     _activeTarget.value = "desktop"
     _hostRole.value = "owner"
     _vizFrames.value = null

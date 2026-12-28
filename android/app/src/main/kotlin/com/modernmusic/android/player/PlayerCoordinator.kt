@@ -135,8 +135,10 @@ class PlayerCoordinator(
     engine.start()
     mdns.start()
 
-    // Auto-reconnect to the most recently paired desktop if available.
-    prefs.pairedDesktops.firstOrNull()?.let { remote.connect(it) }
+    // Probe once quietly on startup ONLY when on a local LAN (Wi-Fi/Ethernet); stay standalone otherwise.
+    if (isOnLocalLanNetwork()) {
+      prefs.pairedDesktops.firstOrNull()?.let { remote.autoConnect(it) }
+    }
 
     // Keep desktop host IPs up to date from mDNS and wake reconnect immediately when Wi-Fi returns.
     scope.launch {
@@ -149,6 +151,9 @@ class PlayerCoordinator(
       remote.connectionStatus.collect { conn ->
         if (conn == RemoteConnectionStatus.CONNECTED && prevConn != RemoteConnectionStatus.CONNECTED && _outputMode.value == OutputMode.PHONE) {
           pushPhoneState(force = true)
+        } else if (conn == RemoteConnectionStatus.DISCONNECTED && prevConn != RemoteConnectionStatus.DISCONNECTED && _outputMode.value == OutputMode.DESKTOP) {
+          engine.setRemoteSilenced(false)
+          _outputMode.value = OutputMode.PHONE
         }
         prevConn = conn
       }
@@ -159,10 +164,11 @@ class PlayerCoordinator(
         override fun onAvailable(network: Network) {
           onNetworkChanged()
         }
+        override fun onLost(network: Network) {
+          onNetworkChanged()
+        }
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-          if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-            onNetworkChanged()
-          }
+          onNetworkChanged()
         }
       }
       cm?.registerDefaultNetworkCallback(cb)
@@ -1292,12 +1298,26 @@ class PlayerCoordinator(
     genreJob = null
   }
 
+  private fun isOnLocalLanNetwork(): Boolean {
+    val cm = runCatching { appContext.getSystemService(ConnectivityManager::class.java) }.getOrNull() ?: return false
+    val net = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(net) ?: return false
+    return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+      caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+  }
+
   private fun onNetworkChanged() {
     val now = System.currentTimeMillis()
     if (now - lastNetworkNudgeAt < 1500L) return
     lastNetworkNudgeAt = now
-    mdns.refresh()
-    remote.nudgeReconnect()
+    if (isOnLocalLanNetwork()) {
+      mdns.refresh()
+      prefs.pairedDesktops.firstOrNull()?.let { latest ->
+        if (!remote.isConnected()) remote.autoConnect(latest)
+      }
+    } else {
+      remote.onLeftLanNetwork()
+    }
   }
 
   fun shutdown() {

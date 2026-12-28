@@ -227,7 +227,9 @@ fun ConnectScreen(
               isGuest -> "Guest queue-only mode • Play Next / Add to Queue active"
               outputMode == OutputMode.DESKTOP && deskConnected -> "Remote control mode active"
               deskConnected -> "Connected • Tap to control desktop"
-              connStatus == RemoteConnectionStatus.CONNECTING || connStatus == RemoteConnectionStatus.RECONNECTING -> "Connecting to desktop…"
+              connStatus == RemoteConnectionStatus.CONNECTING -> "Checking Wi-Fi for desktop…"
+              connStatus == RemoteConnectionStatus.RECONNECTING -> "Reconnecting to desktop…"
+              pairedList.isNotEmpty() -> "Standalone mode • Home desktop offline or not on this Wi-Fi"
               else -> "Pair or connect a desktop below"
             },
             active = outputMode == OutputMode.DESKTOP && deskConnected,
@@ -389,7 +391,11 @@ fun ConnectScreen(
                       }
                     }
                   }
-                  Text("${d.hosts.firstOrNull().orEmpty()}:${d.port}", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                  Text(
+                    text = "${d.hosts.firstOrNull().orEmpty()}:${d.port} • ${if (isConn) "Connected" else "Standalone / offline"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted
+                  )
                 }
                 if (isConn) {
                   IconButton(onClick = { coordinator.remote.disconnect() }) {

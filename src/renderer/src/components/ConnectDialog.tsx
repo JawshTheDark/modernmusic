@@ -330,7 +330,7 @@ function ConnectDialog(): ReactNode {
                           : peer.controlMode === 'remote'
                             ? `Connected · Remote control active`
                             : `Connected · Local playback`
-                        : `${h.hosts[0] ?? 'LAN'}:${h.port}`}
+                        : `${h.hosts[0] ?? 'LAN'}:${h.port} · Standalone / offline`}
                     </div>
                   </div>
                   {isThisHost ? (

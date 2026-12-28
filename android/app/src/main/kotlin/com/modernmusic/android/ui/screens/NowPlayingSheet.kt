@@ -1,9 +1,13 @@
 package com.modernmusic.android.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -88,10 +92,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import com.modernmusic.android.model.Lyrics
@@ -113,6 +121,15 @@ import com.modernmusic.android.ui.theme.SurfaceDark
 import com.modernmusic.android.ui.theme.TextFaint
 import com.modernmusic.android.ui.theme.TextMuted
 import com.modernmusic.android.ui.theme.TextPrimary
+
+internal object NowPlayingSwipeGesture {
+  /** Returns +1 to advance next (left swipe), -1 to go previous (right swipe), or 0 if below threshold. */
+  fun resolveDirection(totalDragPx: Float, thresholdPx: Float): Int = when {
+    totalDragPx <= -thresholdPx -> 1
+    totalDragPx >= thresholdPx -> -1
+    else -> 0
+  }
+}
 
 @Composable
 fun MiniPlayerBar(
@@ -358,53 +375,100 @@ fun NowPlayingSheet(
               verticalArrangement = Arrangement.SpaceEvenly,
               horizontalAlignment = Alignment.CenterHorizontally
             ) {
-              TrackArt(
-                url = track?.thumb,
-                size = 276.dp,
-                cornerRadius = 22.dp
+              val density = LocalDensity.current
+              val swipeThresholdPx = remember(density) { with(density) { 80.dp.toPx() } }
+              val maxDragPx = swipeThresholdPx * 1.8f
+              var dragOffsetX by remember(track?.videoId) { mutableFloatStateOf(0f) }
+              val animatedOffsetX by animateFloatAsState(
+                targetValue = dragOffsetX,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                label = "nowPlayingSwipeOffset"
               )
+              val canSwipeTracks = track != null && !isGuest
 
-              // Title, artist, like
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-              ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = track?.title ?: "Nothing playing",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable(enabled = track?.album?.id != null) {
-                      track?.album?.id?.let { id ->
-                        onDismiss()
-                        onOpenAlbum(id)
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .pointerInput(track?.videoId, canSwipeTracks, swipeThresholdPx) {
+                    if (!canSwipeTracks) return@pointerInput
+                    var accumulated = 0f
+                    detectHorizontalDragGestures(
+                      onDragStart = { accumulated = 0f },
+                      onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        accumulated = (accumulated + dragAmount).coerceIn(-maxDragPx, maxDragPx)
+                        dragOffsetX = accumulated
+                      },
+                      onDragCancel = {
+                        accumulated = 0f
+                        dragOffsetX = 0f
+                      },
+                      onDragEnd = {
+                        val dir = NowPlayingSwipeGesture.resolveDirection(accumulated, swipeThresholdPx)
+                        accumulated = 0f
+                        dragOffsetX = 0f
+                        when {
+                          dir > 0 -> coordinator.next()
+                          dir < 0 -> coordinator.prev()
+                        }
                       }
-                    }
-                  )
-                  Spacer(Modifier.height(2.dp))
-                  Text(
-                    text = if (snap.ad) "Advertisement" else track?.artistNames() ?: "Pick a song or connect to desktop",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable(enabled = track?.artists?.firstOrNull()?.id != null) {
-                      track?.artists?.firstOrNull()?.id?.let { id ->
-                        onDismiss()
-                        onOpenArtist(id)
-                      }
-                    }
-                  )
-                }
-                if (track != null) {
-                  IconButton(onClick = { coordinator.toggleLike(track) }) {
-                    Icon(
-                      imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                      contentDescription = "Like",
-                      tint = if (isLiked) AccentPink else TextMuted
                     )
+                  }
+                  .graphicsLayer {
+                    translationX = animatedOffsetX
+                    alpha = (1f - (abs(animatedOffsetX) / (swipeThresholdPx * 2.6f))).coerceIn(0.45f, 1f)
+                  },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+              ) {
+                TrackArt(
+                  url = track?.thumb,
+                  size = 276.dp,
+                  cornerRadius = 22.dp
+                )
+
+                // Title, artist, like
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = track?.title ?: "Nothing playing",
+                      style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                      color = TextPrimary,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.clickable(enabled = track?.album?.id != null) {
+                        track?.album?.id?.let { id ->
+                          onDismiss()
+                          onOpenAlbum(id)
+                        }
+                      }
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                      text = if (snap.ad) "Advertisement" else track?.artistNames() ?: "Pick a song or connect to desktop",
+                      style = MaterialTheme.typography.bodyLarge,
+                      color = TextMuted,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.clickable(enabled = track?.artists?.firstOrNull()?.id != null) {
+                        track?.artists?.firstOrNull()?.id?.let { id ->
+                          onDismiss()
+                          onOpenArtist(id)
+                        }
+                      }
+                    )
+                  }
+                  if (track != null) {
+                    IconButton(onClick = { coordinator.toggleLike(track) }) {
+                      Icon(
+                        imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = "Like",
+                        tint = if (isLiked) AccentPink else TextMuted
+                      )
+                    }
                   }
                 }
               }
